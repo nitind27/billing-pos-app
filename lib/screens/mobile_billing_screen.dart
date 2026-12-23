@@ -1,0 +1,3248 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:qr_flutter/qr_flutter.dart';
+import 'package:speech_to_text/speech_to_text.dart';
+
+import '../models/pos_models.dart';
+import '../services/pos_api.dart';
+import '../services/voice_billing_parser.dart';
+import '../theme/pos_theme.dart';
+import '../widgets/barcode_scan_modal.dart';
+import '../widgets/pos_form_sheet.dart';
+import '../widgets/product_thumbnail.dart';
+import 'receipt_sheet.dart';
+import 'return_exchange_screen.dart';
+
+class MobileBillingScreen extends StatefulWidget {
+  const MobileBillingScreen({
+    super.key,
+    required this.posApi,
+    required this.session,
+    required this.onOpenPcScanner,
+    this.voiceTrigger,
+  });
+
+  final PosApi posApi;
+  final UserSession session;
+  final VoidCallback onOpenPcScanner;
+  final ValueNotifier<int>? voiceTrigger;
+
+  @override
+  State<MobileBillingScreen> createState() => _MobileBillingScreenState();
+}
+
+class _MobileBillingScreenState extends State<MobileBillingScreen> {
+  final _searchController = TextEditingController();
+  Timer? _debounce;
+
+  List<PosProduct> _products = [];
+  List<String> _categories = ['ALL'];
+  String _selectedCategory = 'ALL';
+  bool _loading = true;
+  bool _listView = false;
+  String? _error;
+
+  final SpeechToText _speech = SpeechToText();
+  bool _speechReady = false;
+  String? _cartNotice;
+  Timer? _noticeTimer;
+  String? _voiceCustomerName;
+  String? _voiceCustomerPhone;
+  String? _voicePaymentMode;
+  String? _voiceDiscountType;
+  double? _voiceDiscountValue;
+
+  final List<CartLine> _cart = [];
+  final List<HeldBill> _heldBills = [];
+
+  @override
+  void initState() {
+    super.initState();
+    widget.posApi.offlineSync.addListener(_syncProductsFromCache);
+    widget.voiceTrigger?.addListener(_onVoiceTriggered);
+    _syncProductsFromCache();
+    _initSpeechWarmup();
+    _loadProducts();
+  }
+
+  Future<void> _initSpeechWarmup() async {
+    try {
+      _speechReady = await _speech.initialize();
+    } catch (_) {
+      _speechReady = false;
+    }
+  }
+
+  void _onVoiceTriggered() {
+    if (!mounted) return;
+    _openVoiceBillingSheet();
+  }
+
+  void _syncProductsFromCache() {
+    final cached = widget.posApi.offlineSync.snapshot?.products;
+    if (cached == null || cached.isEmpty || !mounted) return;
+    final map = {for (final p in cached) p.id: p};
+    setState(() {
+      if (_products.isEmpty) {
+        _products = cached;
+        _categories = {'ALL', ...cached.map((p) => p.category).where((c) => c.isNotEmpty)}.toList();
+        _loading = false;
+      } else {
+        _products = _products.map((p) => map[p.id] ?? p).toList();
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    widget.posApi.offlineSync.removeListener(_syncProductsFromCache);
+    widget.voiceTrigger?.removeListener(_onVoiceTriggered);
+    _debounce?.cancel();
+    _noticeTimer?.cancel();
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  void _setCartNotice(String msg) {
+    if (!mounted) return;
+    _noticeTimer?.cancel();
+    setState(() => _cartNotice = msg);
+    _noticeTimer = Timer(const Duration(milliseconds: 2200), () {
+      if (mounted) setState(() => _cartNotice = null);
+    });
+  }
+
+  Future<void> _loadProducts() async {
+    setState(() {
+      if (_products.isEmpty) _loading = true;
+      _error = null;
+    });
+    try {
+      final res = await widget.posApi.fetchProducts(
+        widget.session,
+        q: _searchController.text,
+        category: _selectedCategory,
+        limit: 100,
+      );
+      if (!mounted) return;
+      setState(() {
+        _products = res.products;
+        final cats = {'ALL', ...res.categories};
+        _categories = cats.toList();
+      });
+    } on PosApiException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } catch (_) {
+      if (mounted) setState(() => _error = 'Failed to load catalog.');
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  void _onSearchChanged(String _) {
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(milliseconds: 300), _loadProducts);
+  }
+
+  double _cartQtyFor(String productId) {
+    for (final line in _cart) {
+      if (line.product.id == productId) return line.qty;
+    }
+    return 0;
+  }
+
+  bool _addToCart(PosProduct product, [double qty = 1]) {
+    final isSvc = isServiceUnitFlutter(product.unit);
+    if (!isSvc && product.stockQty <= 0) {
+      _showMsg('${product.name} is out of stock.', isError: true);
+      return false;
+    }
+    final existingIdx = _cart.indexWhere((l) => l.product.id == product.id);
+    if (existingIdx >= 0) {
+      final existing = _cart[existingIdx];
+      final nextQty = existing.qty + qty;
+      if (!isSvc && nextQty > product.stockQty) {
+        HapticFeedback.vibrate();
+        _showMsg(
+          'Only ${formatQtyClean(product.stockQty)} ${product.unit} left in stock.',
+          isError: true,
+        );
+        return false;
+      }
+      HapticFeedback.selectionClick();
+      setState(() {
+        _cart[existingIdx] = existing.copyWith(qty: nextQty);
+      });
+      return true;
+    }
+    if (!isSvc && qty > product.stockQty) {
+      HapticFeedback.vibrate();
+      _showMsg(
+        'Only ${formatQtyClean(product.stockQty)} ${product.unit} left in stock.',
+        isError: true,
+      );
+      return false;
+    }
+    HapticFeedback.selectionClick();
+    setState(() {
+      _cart.add(CartLine(product: product, qty: qty));
+    });
+    return true;
+  }
+
+  void _setCartQty(String productId, double nextQty) {
+    setState(() {
+      final idx = _cart.indexWhere((l) => l.product.id == productId);
+      if (idx < 0) return;
+      final isSvc = isServiceUnitFlutter(_cart[idx].product.unit);
+      if (nextQty <= 0) {
+        _cart.removeAt(idx);
+      } else if (!isSvc && nextQty > _cart[idx].product.stockQty) {
+        _showMsg(
+          'Max stock available: ${formatQtyClean(_cart[idx].product.stockQty)}',
+          isError: true,
+        );
+      } else {
+        _cart[idx] = _cart[idx].copyWith(qty: nextQty);
+      }
+    });
+  }
+
+  Future<void> _scanForBilling() async {
+    final code = await BarcodeScanModal.scanOnce(
+      context,
+      title: 'Scan Item for Bill',
+      subtitle: 'Add directly to current POS cart',
+    );
+    if (code == null || !mounted) return;
+
+    final clean = code.toLowerCase();
+    for (final p in _products) {
+      if (p.barcode.toLowerCase() == clean || p.sku.toLowerCase() == clean) {
+        if (_addToCart(p, 1)) {
+          _showMsg('Added ${p.name} to bill');
+        }
+        return;
+      }
+    }
+
+    try {
+      final res = await widget.posApi.lookupBarcode(widget.session, code);
+      if (!mounted) return;
+      if (res.inStoreProduct != null) {
+        if (_addToCart(res.inStoreProduct!, 1)) {
+          _showMsg('Added ${res.inStoreProduct!.name} to bill');
+        }
+      } else {
+        HapticFeedback.vibrate();
+        _showMsg(
+          'Invalid barcode ($code) — Product not found in store. Please add it from Stock first.',
+          isError: true,
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        _showMsg('Could not check barcode ($code).', isError: true);
+      }
+    }
+  }
+
+  void _holdCurrentBill() {
+    if (_cart.isEmpty) return;
+    setState(() {
+      _heldBills.insert(
+        0,
+        HeldBill(
+          id: DateTime.now().millisecondsSinceEpoch.toString(),
+          label: 'Hold #${_heldBills.length + 1} (${_cart.length} items)',
+          lines: List.of(_cart),
+          customerName: 'Walk-in Customer',
+          customerPhone: '',
+          createdAt: DateTime.now(),
+        ),
+      );
+      _cart.clear();
+    });
+    _showMsg('Bill placed on Hold');
+  }
+
+  void _showHeldBillsSheet() {
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Held Bills',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 10),
+              if (_heldBills.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 20),
+                  child: Center(child: Text('No bills on hold right now.')),
+                )
+              else
+                ..._heldBills.map(
+                  (h) => ListTile(
+                    leading: const CircleAvatar(
+                      backgroundColor: PosTheme.amberSoft,
+                      child: Icon(Icons.pause_rounded, color: PosTheme.amber),
+                    ),
+                    title: Text(h.label),
+                    subtitle: Text(
+                      h.lines.map((e) => '${e.product.name} ×${formatQtyClean(e.qty)}').join(', '),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    trailing: FilledButton(
+                      onPressed: () {
+                        Navigator.pop(ctx);
+                        setState(() {
+                          _cart
+                            ..clear()
+                            ..addAll(h.lines);
+                          _heldBills.removeWhere((b) => b.id == h.id);
+                        });
+                      },
+                      child: const Text('Resume'),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _addLooseItemToCart({
+    required String name,
+    required double qty,
+    required String unit,
+    required double unitPrice,
+    required double gstRate,
+  }) {
+    final prod = PosProduct(
+      id: 'voice_${DateTime.now().millisecondsSinceEpoch}_${_cart.length}',
+      storeId: widget.session.storeId ?? '',
+      name: name,
+      sku: 'LOOSE',
+      barcode: 'LOOSE',
+      category: 'Loose / Voice',
+      unit: unit,
+      allowDecimalQty: true,
+      costPrice: 0,
+      mrp: unitPrice,
+      sellingPrice: unitPrice,
+      gstRate: gstRate,
+      stockQty: 9999,
+      lowStockAt: 0,
+      isActive: true,
+    );
+    HapticFeedback.selectionClick();
+    setState(() {
+      _cart.add(CartLine(product: prod, qty: qty));
+    });
+  }
+
+  ({int added, int updatedGst, List<VoiceAction> unresolved}) _applyVoiceTranscript(
+    String transcript, {
+    bool showToastOnResult = true,
+  }) {
+    final parsed = VoiceBillingParser.parse(transcript, _products);
+    if (parsed.actions.isEmpty) {
+      if (showToastOnResult) {
+        _showMsg('Could not understand items from: "$transcript"', isError: true);
+      }
+      return (added: 0, updatedGst: 0, unresolved: const <VoiceAction>[]);
+    }
+
+    SystemSound.play(SystemSoundType.click);
+    HapticFeedback.mediumImpact();
+    var added = 0;
+    var updatedGst = 0;
+    String? lastMatchedName;
+    final unresolved = <VoiceAction>[];
+
+    for (final act in parsed.actions) {
+      switch (act.type) {
+        case VoiceActionType.clearBill:
+          setState(() => _cart.clear());
+          break;
+        case VoiceActionType.addItem:
+          if (act.product != null) {
+            if (_addToCart(act.product!, act.qty ?? 1)) {
+              added++;
+              lastMatchedName = act.product!.name;
+              if (act.gstRate != null && act.gstRate != act.product!.gstRate) {
+                setState(() {
+                  final i = _cart.indexWhere((l) => l.product.id == act.product!.id);
+                  if (i >= 0) {
+                    _cart[i] = CartLine(
+                      product: _cart[i].product.copyWith(gstRate: act.gstRate),
+                      qty: _cart[i].qty,
+                      discountPct: _cart[i].discountPct,
+                    );
+                    updatedGst++;
+                  }
+                });
+              }
+            }
+          } else {
+            // Do NOT auto-add non-catalog product; return for suggestions or "not found"
+            unresolved.add(act);
+          }
+          break;
+        case VoiceActionType.setGst:
+          final gst = act.gstRate ?? 5;
+          setState(() {
+            final target = (act.itemName ?? lastMatchedName ?? '').trim();
+            if (target.isEmpty) {
+              for (var i = 0; i < _cart.length; i++) {
+                final line = _cart[i];
+                final nextRate = act.isAdditiveGst
+                    ? (line.product.gstRate + gst).clamp(0.0, 28.0)
+                    : gst;
+                _cart[i] = CartLine(
+                  product: line.product.copyWith(gstRate: nextRate),
+                  qty: line.qty,
+                  discountPct: line.discountPct,
+                );
+                updatedGst++;
+              }
+            } else {
+              var idx = _cart.indexWhere(
+                (l) => VoiceBillingParser.phoneticMatch(l.product.name, target),
+              );
+              if (idx < 0 && _cart.isNotEmpty) idx = _cart.length - 1;
+              if (idx >= 0) {
+                final line = _cart[idx];
+                final nextRate = act.isAdditiveGst
+                    ? (line.product.gstRate + gst).clamp(0.0, 28.0)
+                    : gst;
+                _cart[idx] = CartLine(
+                  product: line.product.copyWith(gstRate: nextRate),
+                  qty: line.qty,
+                  discountPct: line.discountPct,
+                );
+                updatedGst++;
+              }
+            }
+          });
+          break;
+        case VoiceActionType.setPayment:
+          _voicePaymentMode = act.paymentMode;
+          break;
+        case VoiceActionType.setCustomer:
+          if (act.customerName != null) _voiceCustomerName = act.customerName;
+          if (act.customerPhone != null) _voiceCustomerPhone = act.customerPhone;
+          break;
+        case VoiceActionType.removeItem:
+          final t = (act.itemName ?? '').trim();
+          setState(() {
+            _cart.removeWhere((l) => VoiceBillingParser.phoneticMatch(l.product.name, t));
+          });
+          break;
+        case VoiceActionType.setDiscount:
+          _voiceDiscountType = act.discountType ?? 'FLAT';
+          _voiceDiscountValue = act.discountValue ?? 0;
+          break;
+      }
+    }
+
+    if (showToastOnResult) {
+      if (added > 0 || updatedGst > 0) {
+        _setCartNotice(
+          '✓ Added $added item(s)${updatedGst > 0 ? " · GST updated" : ""}',
+        );
+      } else if (unresolved.isNotEmpty) {
+        final missing = unresolved.first.itemName ?? 'Product';
+        _showMsg(
+          unresolved.first.suggestions.isNotEmpty
+              ? 'Select a matching product for "$missing"'
+              : 'Product "$missing" not found in catalog',
+          isError: unresolved.first.suggestions.isEmpty,
+        );
+      }
+    }
+
+    return (added: added, updatedGst: updatedGst, unresolved: unresolved);
+  }
+
+  Future<void> _openVoiceBillingSheet() async {
+    final textCtrl = TextEditingController();
+    var listening = false;
+    var autoStartTriggered = false;
+    var sheetClosed = false;
+    var handledFinal = false;
+
+    await PosFormSheet.show<void>(
+      context,
+      title: 'Direct Voice Billing',
+      subtitle: 'Mic starts automatically — speak catalog product, qty & GST %',
+      icon: Icons.mic_rounded,
+      accentColor: Colors.white,
+      bodyBuilder: (ctx, setS) {
+        final preview = textCtrl.text.trim().isEmpty
+            ? const <VoiceAction>[]
+            : VoiceBillingParser.parse(textCtrl.text, _products).actions;
+
+        Future<void> finishWithTranscript(String raw) async {
+          if (raw.isEmpty || sheetClosed) return;
+          final res = _applyVoiceTranscript(raw, showToastOnResult: false);
+          if (res.unresolved.isEmpty && (res.added > 0 || res.updatedGst > 0)) {
+            sheetClosed = true;
+            if (ctx.mounted) Navigator.pop(ctx);
+            _setCartNotice(
+              '✓ Added ${res.added} item(s)${res.updatedGst > 0 ? " · GST updated" : ""} — keep adding or View & Bill',
+            );
+          } else if (res.unresolved.isNotEmpty && res.added > 0) {
+            _setCartNotice('✓ Added ${res.added} item(s)');
+            if (ctx.mounted) setS(() {});
+          }
+        }
+
+        Future<void> startListening() async {
+          if (listening || sheetClosed) return;
+          handledFinal = false;
+          if (!_speechReady) {
+            _speechReady = await _speech.initialize(
+              onStatus: (st) {
+                if ((st == 'done' || st == 'notListening') &&
+                    ctx.mounted &&
+                    !sheetClosed) {
+                  setS(() => listening = false);
+                  final txt = textCtrl.text.trim();
+                  if (!handledFinal && txt.isNotEmpty) {
+                    handledFinal = true;
+                    finishWithTranscript(txt);
+                  }
+                }
+              },
+              onError: (_) {
+                if (ctx.mounted) setS(() => listening = false);
+              },
+            );
+          }
+          if (!_speechReady) {
+            if (ctx.mounted) setS(() => listening = false);
+            return;
+          }
+          SystemSound.play(SystemSoundType.click);
+          HapticFeedback.mediumImpact();
+          if (ctx.mounted) setS(() => listening = true);
+          await _speech.listen(
+            listenOptions: SpeechListenOptions(partialResults: true),
+            onResult: (res) {
+              if (!ctx.mounted || sheetClosed) return;
+              setS(() => textCtrl.text = res.recognizedWords);
+              if (res.finalResult &&
+                  !handledFinal &&
+                  res.recognizedWords.trim().isNotEmpty) {
+                handledFinal = true;
+                setS(() => listening = false);
+                finishWithTranscript(res.recognizedWords.trim());
+              }
+            },
+          );
+        }
+
+        Future<void> stopListening() async {
+          await _speech.stop();
+          SystemSound.play(SystemSoundType.click);
+          if (ctx.mounted) setS(() => listening = false);
+        }
+
+        if (!autoStartTriggered) {
+          autoStartTriggered = true;
+          Future.microtask(startListening);
+        }
+
+        final exactMatches = preview
+            .where((a) => a.type == VoiceActionType.addItem && a.product != null)
+            .toList();
+        final suggestionActions = preview
+            .where((a) =>
+                a.type == VoiceActionType.addItem &&
+                a.product == null &&
+                a.suggestions.isNotEmpty)
+            .toList();
+        final notFoundActions = preview
+            .where((a) =>
+                a.type == VoiceActionType.addItem &&
+                a.product == null &&
+                a.suggestions.isEmpty)
+            .toList();
+
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // Live Mic Status Banner (1-tap active listening)
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: listening ? const Color(0xFFFFF1F2) : const Color(0xFFEEF2FF),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: listening
+                      ? PosTheme.danger.withValues(alpha: 0.4)
+                      : PosTheme.indigo.withValues(alpha: 0.3),
+                ),
+              ),
+              child: Row(
+                children: [
+                  InkWell(
+                    onTap: listening ? stopListening : startListening,
+                    borderRadius: BorderRadius.circular(30),
+                    child: CircleAvatar(
+                      radius: 22,
+                      backgroundColor: listening ? PosTheme.danger : PosTheme.indigo,
+                      child: Icon(
+                        listening ? Icons.stop_rounded : Icons.mic_rounded,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          listening
+                              ? 'Listening directly... Bolte rahiye'
+                              : _speechReady
+                                  ? 'Tap Mic to speak again'
+                                  : 'Speech unavailable — type below',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w800,
+                            fontSize: 13.5,
+                            color: listening ? PosTheme.dangerDark : PosTheme.ink,
+                          ),
+                        ),
+                        const Text(
+                          'Auto-adds matched catalog items · Shows suggestions on partial match',
+                          style: TextStyle(fontSize: 11, color: PosTheme.muted),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+
+            const SizedBox(height: 12),
+
+            TextField(
+              controller: textCtrl,
+              maxLines: 2,
+              onChanged: (_) => setS(() {}),
+              decoration: InputDecoration(
+                labelText: 'Spoken / Typed Command',
+                hintText: 'e.g. 2 colgate aur colgate me 5% gst add kare',
+                suffixIcon: textCtrl.text.isNotEmpty
+                    ? IconButton(
+                        icon: const Icon(Icons.clear_rounded),
+                        onPressed: () => setS(() => textCtrl.clear()),
+                      )
+                    : null,
+              ),
+            ),
+
+            // 1. Exact Catalog Matches
+            if (exactMatches.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              const Text(
+                'MATCHED CATALOG ITEMS',
+                style: TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w800,
+                  color: PosTheme.emerald,
+                  letterSpacing: 0.6,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: exactMatches
+                    .map(
+                      (a) => Chip(
+                        backgroundColor: PosTheme.emeraldSoft,
+                        side: const BorderSide(color: PosTheme.primarySoft),
+                        label: Text(
+                          '✓ ${a.product!.name} × ${formatQtyClean(a.qty ?? 1)} (GST ${(a.gstRate ?? a.product!.gstRate).toInt()}%)',
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.bold,
+                            color: PosTheme.primaryDark,
+                          ),
+                        ),
+                      ),
+                    )
+                    .toList(),
+              ),
+            ],
+
+            // 2. Partial Word Suggestions
+            for (final sa in suggestionActions) ...[
+              const SizedBox(height: 12),
+              Text(
+                'SUGGESTIONS FOR "${sa.itemName}"',
+                style: const TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w800,
+                  color: PosTheme.amber,
+                  letterSpacing: 0.6,
+                ),
+              ),
+              const SizedBox(height: 6),
+              ...sa.suggestions.map(
+                (sug) => Container(
+                  margin: const EdgeInsets.only(bottom: 6),
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: PosTheme.amberSoft,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: PosTheme.amber.withValues(alpha: 0.4),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      ProductThumbnail(
+                        serverUrl: widget.session.serverUrl,
+                        imageUrl: sug.imageUrl,
+                        size: 36,
+                        borderRadius: 8,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              sug.name,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.bold,
+                                fontSize: 13,
+                              ),
+                            ),
+                            Text(
+                              '${formatInr(sug.sellingPrice)} / ${sug.unit} • Stock: ${formatQtyClean(sug.stockQty)} • GST ${sug.gstRate.toInt()}%',
+                              style: const TextStyle(
+                                fontSize: 11,
+                                color: PosTheme.slate,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      FilledButton(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: PosTheme.primary,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 8,
+                          ),
+                        ),
+                        onPressed: sug.stockQty <= 0
+                            ? null
+                            : () {
+                                SystemSound.play(SystemSoundType.click);
+                                final qty = sa.qty ?? 1;
+                                if (_addToCart(sug, qty)) {
+                                  if ((sa.gstRate ?? 0) > 0) {
+                                    final idx = _cart.indexWhere((l) => l.product.id == sug.id);
+                                    if (idx >= 0) {
+                                      setState(() {
+                                        _cart[idx] = CartLine(
+                                          product: _cart[idx].product.copyWith(gstRate: sa.gstRate),
+                                          qty: _cart[idx].qty,
+                                          discountPct: _cart[idx].discountPct,
+                                        );
+                                      });
+                                    }
+                                  }
+                                  _showMsg('Added ${sug.name} to bill');
+                                  sheetClosed = true;
+                                  Navigator.pop(ctx);
+                                }
+                              },
+                        child: Text(sug.stockQty <= 0 ? 'Out' : '+ Add'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+
+            // 3. Not Found Products Notice
+            for (final nf in notFoundActions) ...[
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.all(11),
+                decoration: BoxDecoration(
+                  color: PosTheme.dangerSoft,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: PosTheme.danger.withValues(alpha: 0.4),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.search_off_rounded,
+                      color: PosTheme.dangerDark,
+                      size: 20,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Product "${nf.itemName}" not found in catalog.',
+                        style: const TextStyle(
+                          color: PosTheme.dangerDark,
+                          fontWeight: FontWeight.w700,
+                          fontSize: 12.5,
+                        ),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: () {
+                        sheetClosed = true;
+                        Navigator.pop(ctx);
+                        _openLooseItemDialog(
+                          initialName: nf.itemName ?? '',
+                          initialQty: nf.qty ?? 1,
+                          initialPrice: nf.unitPrice ?? 0,
+                          initialGst: nf.gstRate ?? 5,
+                        );
+                      },
+                      child: const Text('+ Loose'),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ],
+        );
+      },
+      footerBuilder: (ctx, setS) => Row(
+        children: [
+          Expanded(
+            child: FilledButton.icon(
+              style: FilledButton.styleFrom(backgroundColor: PosTheme.indigo),
+              onPressed: () {
+                final raw = textCtrl.text.trim();
+                if (listening) _speech.stop();
+                if (raw.isEmpty) return;
+                final res = _applyVoiceTranscript(raw);
+                if (res.unresolved.isEmpty && (res.added > 0 || res.updatedGst > 0)) {
+                  sheetClosed = true;
+                  Navigator.pop(ctx);
+                } else {
+                  setS(() {});
+                }
+              },
+              icon: const Icon(Icons.check_circle_outline_rounded),
+              label: const Text('Apply Voice Command'),
+            ),
+          ),
+        ],
+      ),
+    );
+    sheetClosed = true;
+    if (listening) {
+      await _speech.stop();
+    }
+  }
+
+  Future<void> _openLooseItemDialog({
+    String initialName = '',
+    double initialQty = 1,
+    double initialPrice = 0,
+    double initialGst = 5,
+  }) async {
+    final nameCtrl = TextEditingController(text: initialName);
+    final qtyCtrl = TextEditingController(text: formatQtyClean(initialQty));
+    final priceCtrl = TextEditingController(
+      text: initialPrice > 0 ? initialPrice.toStringAsFixed(0) : '',
+    );
+    var unit = 'kg';
+    var gst = initialGst;
+
+    final ok = await PosFormSheet.show<bool>(
+      context,
+      title: 'Add Loose / Custom Item',
+      subtitle: 'Weight or non-barcoded custom entry with GST %',
+      icon: Icons.scale_rounded,
+      bodyBuilder: (ctx, setS) => Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextField(
+            controller: nameCtrl,
+            decoration: const InputDecoration(
+              labelText: 'Item Name * (e.g. Chaval, Mithai)',
+            ),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: qtyCtrl,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(labelText: 'Quantity *'),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: DropdownButtonFormField<String>(
+                  initialValue: unit,
+                  isExpanded: true,
+                  decoration: const InputDecoration(labelText: 'Unit'),
+                  items: const ['kg', 'gm', 'pcs', 'ltr', 'box', 'pkt', 'dozen']
+                      .map((u) => DropdownMenuItem(value: u, child: Text(u)))
+                      .toList(),
+                  onChanged: (v) => setS(() => unit = v ?? unit),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: priceCtrl,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(labelText: 'Rate / Unit (₹) *'),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: DropdownButtonFormField<double>(
+                  initialValue: const [0.0, 5.0, 12.0, 18.0, 28.0].contains(gst) ? gst : 5.0,
+                  isExpanded: true,
+                  decoration: const InputDecoration(labelText: 'GST Slab %'),
+                  items: const [0.0, 5.0, 12.0, 18.0, 28.0]
+                      .map((r) => DropdownMenuItem(value: r, child: Text('${r.toInt()}% GST')))
+                      .toList(),
+                  onChanged: (v) => setS(() => gst = v ?? 0),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+      footerBuilder: (ctx, _) => Row(
+        children: [
+          Expanded(
+            child: OutlinedButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            flex: 2,
+            child: FilledButton.icon(
+              style: FilledButton.styleFrom(backgroundColor: PosTheme.primary),
+              onPressed: () => Navigator.pop(ctx, true),
+              icon: const Icon(Icons.add_shopping_cart_rounded, size: 18),
+              label: const Text('Add to Bill'),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    final name = nameCtrl.text.trim();
+    final qty = double.tryParse(qtyCtrl.text.trim()) ?? 1;
+    final price = double.tryParse(priceCtrl.text.trim()) ?? 0;
+    if (name.isEmpty || qty <= 0) return;
+    _addLooseItemToCart(name: name, qty: qty, unit: unit, unitPrice: price, gstRate: gst);
+  }
+
+  void _openCheckoutSheet() {
+    if (_cart.isEmpty) return;
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _CheckoutSheet(
+        posApi: widget.posApi,
+        session: widget.session,
+        initialCart: List.of(_cart),
+        catalogProducts: _products,
+        speech: _speech,
+        initialCustomerName: _voiceCustomerName,
+        initialCustomerPhone: _voiceCustomerPhone,
+        initialPaymentMode: _voicePaymentMode,
+        initialDiscountType: _voiceDiscountType,
+        initialDiscountValue: _voiceDiscountValue,
+        onQtyChanged: _setCartQty,
+        onLinesSynced: (updatedLines) {
+          if (!mounted) return;
+          setState(() {
+            _cart
+              ..clear()
+              ..addAll(updatedLines);
+          });
+        },
+        onCompleted: (invoice) {
+          setState(() {
+            _cart.clear();
+            _voiceCustomerName = null;
+            _voiceCustomerPhone = null;
+            _voicePaymentMode = null;
+            _voiceDiscountType = null;
+            _voiceDiscountValue = null;
+          });
+          if (invoice.id.startsWith('offline_inv_')) {
+            _showMsg(
+              'Offline: Bill #${invoice.invoiceNo} saved & queued for cron sync ✓',
+            );
+          }
+          _loadProducts();
+          ReceiptSheet.show(
+            context,
+            invoice: invoice,
+            fallbackStore: widget.session.store,
+          );
+        },
+      ),
+    );
+  }
+
+  void _showMsg(String text, {bool isError = false}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).hideCurrentSnackBar();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(text),
+        duration: const Duration(milliseconds: 1400),
+        margin: EdgeInsets.fromLTRB(
+          12,
+          0,
+          12,
+          _cart.isNotEmpty ? 84 : 16,
+        ),
+        backgroundColor: isError ? PosTheme.dangerDark : PosTheme.emerald,
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
+  double get _cartGross => _cart.fold(0, (s, l) => s + l.lineNet);
+  int get _cartItemCount => _cart.length;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        // Top Search + Barcode Scan + Hold + PC Scanner Bar
+        Container(
+          color: Colors.white,
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
+          child: Column(
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _searchController,
+                      onChanged: _onSearchChanged,
+                      decoration: InputDecoration(
+                        hintText: 'Search item, barcode, SKU...',
+                        prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                        suffixIcon: _searchController.text.isNotEmpty
+                            ? IconButton(
+                                icon: const Icon(Icons.clear, size: 18),
+                                onPressed: () {
+                                  _searchController.clear();
+                                  _loadProducts();
+                                },
+                              )
+                            : null,
+                        isDense: true,
+                        filled: true,
+                        fillColor: PosTheme.bg,
+                        contentPadding: const EdgeInsets.symmetric(vertical: 10),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          borderSide: const BorderSide(color: PosTheme.border),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Tooltip(
+                    message: 'Scan Barcode into Cart',
+                    child: InkWell(
+                      onTap: _scanForBilling,
+                      borderRadius: BorderRadius.circular(12),
+                      child: Container(
+                        padding: const EdgeInsets.all(9),
+                        decoration: BoxDecoration(
+                          color: PosTheme.primary,
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: const Icon(
+                          Icons.qr_code_scanner_rounded,
+                          color: Colors.white,
+                          size: 20,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 5),
+                  Tooltip(
+                    message: 'Hold / Resume Bill',
+                    child: InkWell(
+                      onTap: _cart.isNotEmpty
+                          ? _holdCurrentBill
+                          : _showHeldBillsSheet,
+                      onLongPress: _showHeldBillsSheet,
+                      borderRadius: BorderRadius.circular(12),
+                      child: Container(
+                        padding: const EdgeInsets.all(9),
+                        decoration: BoxDecoration(
+                          color: _heldBills.isNotEmpty
+                              ? PosTheme.amberSoft
+                              : PosTheme.bg,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: _heldBills.isNotEmpty
+                                ? PosTheme.amber
+                                : PosTheme.border,
+                          ),
+                        ),
+                        child: Badge(
+                          isLabelVisible: _heldBills.isNotEmpty,
+                          label: Text('${_heldBills.length}'),
+                          child: Icon(
+                            _cart.isNotEmpty
+                                ? Icons.pause_rounded
+                                : Icons.pending_actions_rounded,
+                            color: PosTheme.ink,
+                            size: 20,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (widget.session.store?.features.enableVoiceBilling ?? true) ...[
+                    const SizedBox(width: 5),
+                    Tooltip(
+                      message: 'Hinglish Voice Billing',
+                      child: InkWell(
+                        onTap: _openVoiceBillingSheet,
+                        borderRadius: BorderRadius.circular(12),
+                        child: Container(
+                          padding: const EdgeInsets.all(9),
+                          decoration: BoxDecoration(
+                            color: PosTheme.indigo,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: const Icon(
+                            Icons.mic_rounded,
+                            color: Colors.white,
+                            size: 20,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                  if (widget.session.store?.features.enableReturnExchange ?? true) ...[
+                    const SizedBox(width: 5),
+                    Tooltip(
+                      message: 'Return / Exchange with Scan',
+                      child: InkWell(
+                        onTap: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => ReturnExchangeScreen(
+                              posApi: widget.posApi,
+                              session: widget.session,
+                            ),
+                          ),
+                        ).then((_) {
+                          if (mounted) _loadProducts();
+                        }),
+                        borderRadius: BorderRadius.circular(12),
+                        child: Container(
+                          padding: const EdgeInsets.all(9),
+                          decoration: BoxDecoration(
+                            color: PosTheme.amberSoft,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: PosTheme.amber),
+                          ),
+                          child: const Icon(
+                            Icons.assignment_return_rounded,
+                            color: PosTheme.amber,
+                            size: 20,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+              const SizedBox(height: 8),
+              // Category Pills + Loose Item + Grid/List Switch
+              Row(
+                children: [
+                  Expanded(
+                    child: SizedBox(
+                      height: 42,
+                      child: ListView.separated(
+                        scrollDirection: Axis.horizontal,
+                        itemCount: _categories.length,
+                        separatorBuilder: (_, _) => const SizedBox(width: 6),
+                        itemBuilder: (_, idx) {
+                          final cat = _categories[idx];
+                          final active = _selectedCategory == cat;
+                          return ChoiceChip(
+                            label: Text(
+                              cat,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: active ? Colors.white : PosTheme.ink,
+                              ),
+                            ),
+                            selected: active,
+                            selectedColor: PosTheme.ink,
+                            backgroundColor: PosTheme.bg,
+                            side: BorderSide(
+                              color: active ? PosTheme.ink : PosTheme.border,
+                            ),
+                            padding: const EdgeInsets.symmetric(horizontal: 6),
+                            onSelected: (_) {
+                              setState(() => _selectedCategory = cat);
+                              _loadProducts();
+                            },
+                          );
+                        },
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  ActionChip(
+                    avatar: const Icon(Icons.add_rounded, size: 16, color: PosTheme.primary),
+                    label: const Text('Loose', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                    backgroundColor: PosTheme.emeraldSoft,
+                    side: const BorderSide(color: PosTheme.primarySoft),
+                    padding: EdgeInsets.zero,
+                    onPressed: _openLooseItemDialog,
+                  ),
+                  IconButton(
+                    tooltip: _listView ? 'Switch to Grid View' : 'Switch to List View',
+                    visualDensity: VisualDensity.compact,
+                    icon: Icon(_listView ? Icons.grid_view_rounded : Icons.view_list_rounded),
+                    onPressed: () => setState(() => _listView = !_listView),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+
+        // Catalog Grid
+        Expanded(
+          child: RefreshIndicator(
+            onRefresh: _loadProducts,
+            child: _loading
+                ? const Center(
+                    child: CircularProgressIndicator(color: PosTheme.primary),
+                  )
+                : _error != null
+                ? ListView(
+                    children: [
+                      const SizedBox(height: 80),
+                      Center(
+                        child: Column(
+                          children: [
+                            Text(
+                              _error!,
+                              style: const TextStyle(color: PosTheme.primary),
+                            ),
+                            const SizedBox(height: 8),
+                            FilledButton(
+                              onPressed: _loadProducts,
+                              child: const Text('Retry'),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  )
+                : _products.isEmpty
+                ? ListView(
+                    children: [
+                      const SizedBox(height: 80),
+                      Center(
+                        child: Column(
+                          children: [
+                            const Icon(
+                              Icons.inventory_2_outlined,
+                              size: 48,
+                              color: PosTheme.muted,
+                            ),
+                            const SizedBox(height: 8),
+                            const Text(
+                              'No matching products found',
+                              style: TextStyle(
+                                color: PosTheme.slate,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            OutlinedButton.icon(
+                              onPressed: widget.onOpenPcScanner,
+                              icon: const Icon(Icons.qr_code_scanner_rounded),
+                              label: const Text('Open Wireless PC Scanner'),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  )
+                : _listView
+                ? ListView.separated(
+                    padding: const EdgeInsets.fromLTRB(12, 10, 12, 16),
+                    itemCount: _products.length,
+                    separatorBuilder: (_, _) => const SizedBox(height: 8),
+                    itemBuilder: (_, idx) {
+                      final p = _products[idx];
+                      final qtyInCart = _cartQtyFor(p.id);
+                      final isSvc = isServiceUnitFlutter(p.unit);
+                      final out = !isSvc && p.isOutOfStock;
+                      final atMax = !isSvc && (out || qtyInCart >= p.stockQty);
+                      return Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: qtyInCart > 0 ? PosTheme.primary : PosTheme.border,
+                            width: qtyInCart > 0 ? 1.5 : 1,
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            ProductThumbnail(
+                              serverUrl: widget.session.serverUrl,
+                              imageUrl: p.imageUrl,
+                              size: 44,
+                              borderRadius: 10,
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(p.name, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5)),
+                                  Text(
+                                    '${formatInr(p.sellingPrice)} / ${p.unit} • Stock: ${formatQtyClean(p.stockQty)} • GST ${p.gstRate.toInt()}%',
+                                    style: const TextStyle(fontSize: 11, color: PosTheme.muted),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            if (qtyInCart > 0)
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  IconButton(
+                                    icon: const Icon(Icons.remove_circle_outline, color: PosTheme.primary),
+                                    onPressed: () => _setCartQty(p.id, qtyInCart - 1),
+                                  ),
+                                  Text(formatQtyClean(qtyInCart), style: const TextStyle(fontWeight: FontWeight.bold)),
+                                  IconButton(
+                                    icon: const Icon(Icons.add_circle, color: PosTheme.primary),
+                                    onPressed: atMax ? null : () => _addToCart(p, 1),
+                                  ),
+                                ],
+                              )
+                            else
+                              FilledButton.tonal(
+                                onPressed: atMax ? null : () => _addToCart(p, 1),
+                                child: Text(out ? 'Out' : '+ Add'),
+                              ),
+                          ],
+                        ),
+                      );
+                    },
+                  )
+                : LayoutBuilder(
+                    builder: (context, constraints) {
+                      final cols = constraints.maxWidth >= 600 ? 3 : 2;
+                      final ratio = constraints.maxWidth >= 600 ? 1.05 : 0.88;
+                      return GridView.builder(
+                        padding: const EdgeInsets.fromLTRB(12, 10, 12, 16),
+                        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: cols,
+                          mainAxisSpacing: 10,
+                          crossAxisSpacing: 10,
+                          childAspectRatio: ratio,
+                        ),
+                    itemCount: _products.length,
+                    itemBuilder: (_, idx) {
+                      final p = _products[idx];
+                      final qtyInCart = _cartQtyFor(p.id);
+                      final isSvc = isServiceUnitFlutter(p.unit);
+                      final out = !isSvc && p.isOutOfStock;
+                      final atMax = !isSvc && (out || qtyInCart >= p.stockQty);
+                      return Opacity(
+                        opacity: out ? 0.52 : 1.0,
+                        child: InkWell(
+                          onTap: atMax ? null : () => _addToCart(p, 1),
+                          borderRadius: BorderRadius.circular(16),
+                          child: Container(
+                            padding: const EdgeInsets.all(11),
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(
+                                color: qtyInCart > 0
+                                    ? (atMax ? PosTheme.amber : PosTheme.primary)
+                                    : PosTheme.border,
+                                width: qtyInCart > 0 ? 1.8 : 1,
+                              ),
+                            ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Flexible(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                  Row(
+                                    mainAxisAlignment:
+                                        MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          p.category,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.w700,
+                                            color: PosTheme.muted,
+                                          ),
+                                        ),
+                                      ),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 6,
+                                          vertical: 2,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: out
+                                              ? const Color(0xFFFEE2E2)
+                                              : p.isLowStock
+                                              ? PosTheme.amberSoft
+                                              : PosTheme.emeraldSoft,
+                                          borderRadius: BorderRadius.circular(6),
+                                        ),
+                                        child: Text(
+                                          isSvc
+                                              ? 'Service'
+                                              : out
+                                              ? 'Out'
+                                              : '${formatQtyClean(p.stockQty)} ${p.unit}',
+                                          style: TextStyle(
+                                            fontSize: 9.5,
+                                            fontWeight: FontWeight.w800,
+                                              color: out
+                                                  ? PosTheme.dangerDark
+                                                  : p.isLowStock
+                                                  ? PosTheme.amber
+                                                  : PosTheme.emerald,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 6),
+                                  Row(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      ProductThumbnail(
+                                        serverUrl: widget.session.serverUrl,
+                                        imageUrl: p.imageUrl,
+                                        size: 38,
+                                        borderRadius: 9,
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Text(
+                                          p.name,
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontSize: 12.5,
+                                            fontWeight: FontWeight.w700,
+                                            color: PosTheme.ink,
+                                            height: 1.2,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  if ((p.packSize ?? p.size) != null)
+                                    Text(
+                                      p.packSize ?? p.size ?? '',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 10.5,
+                                        color: PosTheme.muted,
+                                      ),
+                                    ),
+                                ],
+                              ),
+                              ),
+                              Row(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
+                                crossAxisAlignment: CrossAxisAlignment.end,
+                                children: [
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Text(
+                                          formatInr(p.sellingPrice),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontSize: 14.5,
+                                            fontWeight: FontWeight.w900,
+                                            color: PosTheme.ink,
+                                          ),
+                                        ),
+                                        if (p.mrp > p.sellingPrice)
+                                          Text(
+                                            formatInr(p.mrp),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              fontSize: 10,
+                                              color: PosTheme.muted,
+                                              decoration:
+                                                  TextDecoration.lineThrough,
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  if (qtyInCart > 0)
+                                    Container(
+                                      decoration: BoxDecoration(
+                                        color: atMax ? PosTheme.amber : PosTheme.primary,
+                                        borderRadius: BorderRadius.circular(10),
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          InkWell(
+                                            onTap: () =>
+                                                _setCartQty(p.id, qtyInCart - 1),
+                                            child: const Padding(
+                                              padding: EdgeInsets.symmetric(
+                                                horizontal: 7,
+                                                vertical: 5,
+                                              ),
+                                              child: Icon(
+                                                Icons.remove,
+                                                color: Colors.white,
+                                                size: 14,
+                                              ),
+                                            ),
+                                          ),
+                                          Text(
+                                            formatQtyClean(qtyInCart),
+                                            style: const TextStyle(
+                                              color: Colors.white,
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.bold,
+                                            ),
+                                          ),
+                                          InkWell(
+                                            onTap: atMax ? null : () => _addToCart(p, 1),
+                                            child: Padding(
+                                              padding: const EdgeInsets.symmetric(
+                                                horizontal: 7,
+                                                vertical: 5,
+                                              ),
+                                              child: Icon(
+                                                Icons.add,
+                                                color: atMax
+                                                    ? Colors.white38
+                                                    : Colors.white,
+                                                size: 14,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    )
+                                  else
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 5,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: out
+                                            ? PosTheme.bg
+                                            : PosTheme.primarySoft,
+                                        borderRadius: BorderRadius.circular(8),
+                                      ),
+                                      child: Text(
+                                        out ? '—' : '+ Add',
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w800,
+                                          color: out
+                                              ? PosTheme.muted
+                                              : PosTheme.primary,
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    );
+                    },
+                      );
+                    },
+                  ),
+          ),
+        ),
+
+        // Sticky Petpooja Bottom Cart Bar
+        if (_cart.isNotEmpty)
+          Container(
+            padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
+            decoration: BoxDecoration(
+              color: PosTheme.ink,
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.14),
+                  blurRadius: 12,
+                  offset: const Offset(0, -3),
+                ),
+              ],
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '$_cartItemCount Items • Est. ${formatInr(_cartGross)}',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      Text(
+                        _cartNotice ?? 'Speak more, scan, or tap View & Bill',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: _cartNotice != null
+                              ? const Color(0xFF6EE7B7)
+                              : Colors.white60,
+                          fontSize: 10.5,
+                          fontWeight: _cartNotice != null
+                              ? FontWeight.w700
+                              : FontWeight.normal,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (widget.session.store?.features.enableVoiceBilling ?? true)
+                  InkWell(
+                    onTap: _openVoiceBillingSheet,
+                    borderRadius: BorderRadius.circular(12),
+                    child: Container(
+                      padding: const EdgeInsets.all(11),
+                      decoration: BoxDecoration(
+                        color: PosTheme.indigo,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: const Icon(
+                        Icons.mic_rounded,
+                        color: Colors.white,
+                        size: 19,
+                      ),
+                    ),
+                  ),
+                const SizedBox(width: 8),
+                FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: PosTheme.emerald,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 11,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  onPressed: _openCheckoutSheet,
+                  icon: const Icon(Icons.shopping_bag_outlined, size: 18),
+                  label: const Text(
+                    'View & Bill',
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _CheckoutSheet extends StatefulWidget {
+  const _CheckoutSheet({
+    required this.posApi,
+    required this.session,
+    required this.initialCart,
+    required this.catalogProducts,
+    required this.speech,
+    this.initialCustomerName,
+    this.initialCustomerPhone,
+    this.initialPaymentMode,
+    this.initialDiscountType,
+    this.initialDiscountValue,
+    required this.onQtyChanged,
+    required this.onLinesSynced,
+    required this.onCompleted,
+  });
+
+  final PosApi posApi;
+  final UserSession session;
+  final List<CartLine> initialCart;
+  final List<PosProduct> catalogProducts;
+  final SpeechToText speech;
+  final String? initialCustomerName;
+  final String? initialCustomerPhone;
+  final String? initialPaymentMode;
+  final String? initialDiscountType;
+  final double? initialDiscountValue;
+  final void Function(String productId, double qty) onQtyChanged;
+  final ValueChanged<List<CartLine>> onLinesSynced;
+  final ValueChanged<PosInvoice> onCompleted;
+
+  @override
+  State<_CheckoutSheet> createState() => _CheckoutSheetState();
+}
+
+class _CheckoutSheetState extends State<_CheckoutSheet> {
+  late List<CartLine> _lines;
+  final _nameCtrl = TextEditingController(text: 'Walk-in Customer');
+  final _phoneCtrl = TextEditingController();
+  final _gstinCtrl = TextEditingController();
+  final _discountCtrl = TextEditingController();
+  final _notesCtrl = TextEditingController();
+  final _cashCtrl = TextEditingController();
+  final _upiCtrl = TextEditingController();
+  final _cardCtrl = TextEditingController();
+  final _creditPaidCtrl = TextEditingController();
+  final _voiceBillCtrl = TextEditingController();
+  final _tableCtrl = TextEditingController();
+  final _couponCtrl = TextEditingController();
+
+  String _docType = 'TAX_INVOICE';
+  String _orderType = 'COUNTER';
+  String _discountType = 'FLAT';
+  String _paymentMode = 'CASH';
+  String? _appliedCouponCode;
+  double _couponDiscount = 0;
+  bool _firingKot = false;
+  bool _submitting = false;
+  bool _listeningVoice = false;
+  bool _voiceBarExpanded = false;
+  String? _voiceFeedback;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _lines = List.of(widget.initialCart);
+    if (widget.initialCustomerName != null && widget.initialCustomerName!.isNotEmpty) {
+      _nameCtrl.text = widget.initialCustomerName!;
+    }
+    if (widget.initialCustomerPhone != null && widget.initialCustomerPhone!.isNotEmpty) {
+      _phoneCtrl.text = widget.initialCustomerPhone!;
+    }
+    if (widget.initialPaymentMode != null && widget.initialPaymentMode!.isNotEmpty) {
+      _paymentMode = widget.initialPaymentMode!;
+    }
+    if (widget.initialDiscountType != null) {
+      _discountType = widget.initialDiscountType!;
+    }
+    if (widget.initialDiscountValue != null && widget.initialDiscountValue! > 0) {
+      _discountCtrl.text = widget.initialDiscountValue!.toStringAsFixed(0);
+    }
+  }
+
+  @override
+  void dispose() {
+    if (_listeningVoice) {
+      widget.speech.stop();
+    }
+    _nameCtrl.dispose();
+    _phoneCtrl.dispose();
+    _gstinCtrl.dispose();
+    _discountCtrl.dispose();
+    _notesCtrl.dispose();
+    _cashCtrl.dispose();
+    _upiCtrl.dispose();
+    _cardCtrl.dispose();
+    _creditPaidCtrl.dispose();
+    _voiceBillCtrl.dispose();
+    _tableCtrl.dispose();
+    _couponCtrl.dispose();
+    super.dispose();
+  }
+
+  ({
+    double subtotal,
+    double discountAmount,
+    double taxableValue,
+    double taxAmount,
+    double preRoundTotal,
+    double roundOff,
+    double grandTotal,
+  }) get _billTotals {
+    final store = widget.session.store;
+    final gstEnabled = store?.gstEnabled ?? true;
+    final taxInclusive = store?.taxInclusive ?? true;
+    final raw = _rawNetSum;
+    final disc = _discountAmount;
+    final ratio = raw > 0 ? ((raw - disc) / raw) : 1.0;
+
+    double totalTax = 0;
+    double totalTaxable = 0;
+    double preRound = 0;
+
+    for (final l in _lines) {
+      final afterDisc = l.lineNet * ratio;
+      final rate = gstEnabled ? l.product.gstRate : 0.0;
+      if (rate > 0) {
+        if (taxInclusive) {
+          final lineTax = afterDisc - (afterDisc / (1 + rate / 100));
+          totalTax += lineTax;
+          totalTaxable += afterDisc - lineTax;
+          preRound += afterDisc;
+        } else {
+          final lineTax = afterDisc * (rate / 100);
+          totalTax += lineTax;
+          totalTaxable += afterDisc;
+          preRound += afterDisc + lineTax;
+        }
+      } else {
+        totalTaxable += afterDisc;
+        preRound += afterDisc;
+      }
+    }
+
+    final grand = preRound.roundToDouble();
+    final roundOff = grand - preRound;
+    return (
+      subtotal: raw,
+      discountAmount: disc,
+      taxableValue: totalTaxable,
+      taxAmount: totalTax,
+      preRoundTotal: preRound,
+      roundOff: roundOff,
+      grandTotal: grand,
+    );
+  }
+
+  double get _grandTotal => _billTotals.grandTotal;
+
+  void _applyGstToAllOrTarget({
+    required double gstRate,
+    required bool mergeAdd,
+    String? targetName,
+  }) {
+    setState(() {
+      if (targetName == null || targetName.trim().isEmpty) {
+        for (var i = 0; i < _lines.length; i++) {
+          final l = _lines[i];
+          final next = mergeAdd
+              ? (l.product.gstRate + gstRate).clamp(0.0, 28.0)
+              : gstRate.clamp(0.0, 28.0);
+          _lines[i] = CartLine(
+            product: l.product.copyWith(gstRate: next),
+            qty: l.qty,
+            discountPct: l.discountPct,
+          );
+        }
+      } else {
+        final idx = _lines.indexWhere(
+          (l) => VoiceBillingParser.phoneticMatch(l.product.name, targetName),
+        );
+        final i = idx >= 0 ? idx : 0;
+        if (i < _lines.length) {
+          final l = _lines[i];
+          final next = mergeAdd
+              ? (l.product.gstRate + gstRate).clamp(0.0, 28.0)
+              : gstRate.clamp(0.0, 28.0);
+          _lines[i] = CartLine(
+            product: l.product.copyWith(gstRate: next),
+            qty: l.qty,
+            discountPct: l.discountPct,
+          );
+        }
+      }
+      widget.onLinesSynced(List.of(_lines));
+    });
+  }
+
+  void _applyVoiceInBill(String transcript) {
+    final parsed = VoiceBillingParser.parse(transcript, widget.catalogProducts);
+    if (parsed.actions.isEmpty) {
+      setState(() => _voiceFeedback = 'Could not understand "$transcript"');
+      return;
+    }
+
+    SystemSound.play(SystemSoundType.click);
+    HapticFeedback.mediumImpact();
+    final msgs = <String>[];
+
+    setState(() {
+      for (final act in parsed.actions) {
+        switch (act.type) {
+          case VoiceActionType.setGst:
+            final spokenGst = act.gstRate ?? 5;
+            // Inside View & Bill: merge into existing GST unless user explicitly said set/sirf/only/hatao
+            final merge = act.isAdditiveGst;
+            if (act.itemName == null || act.itemName!.trim().isEmpty) {
+              for (var i = 0; i < _lines.length; i++) {
+                final l = _lines[i];
+                final next = merge
+                    ? (l.product.gstRate + spokenGst).clamp(0.0, 28.0)
+                    : spokenGst.clamp(0.0, 28.0);
+                _lines[i] = CartLine(
+                  product: l.product.copyWith(gstRate: next),
+                  qty: l.qty,
+                  discountPct: l.discountPct,
+                );
+              }
+              msgs.add(
+                merge
+                    ? 'Merged +${spokenGst.toInt()}% GST into all items'
+                    : 'Set GST ${spokenGst.toInt()}% on all items',
+              );
+            } else {
+              final idx = _lines.indexWhere(
+                (l) => VoiceBillingParser.phoneticMatch(l.product.name, act.itemName!),
+              );
+              if (idx >= 0) {
+                final l = _lines[idx];
+                final next = merge
+                    ? (l.product.gstRate + spokenGst).clamp(0.0, 28.0)
+                    : spokenGst.clamp(0.0, 28.0);
+                _lines[idx] = CartLine(
+                  product: l.product.copyWith(gstRate: next),
+                  qty: l.qty,
+                  discountPct: l.discountPct,
+                );
+                msgs.add('${l.product.name}: GST ${next.toInt()}%');
+              } else {
+                msgs.add('"${act.itemName}" not in bill');
+              }
+            }
+            break;
+          case VoiceActionType.addItem:
+            if (act.product != null) {
+              final p = act.product!;
+              final qty = act.qty ?? 1;
+              final exIdx = _lines.indexWhere((l) => l.product.id == p.id);
+              if (exIdx >= 0) {
+                final nextQty = (_lines[exIdx].qty + qty).clamp(0.0, p.stockQty);
+                final nextGst = act.gstRate != null && act.gstRate != p.gstRate
+                    ? (_lines[exIdx].product.gstRate + act.gstRate!).clamp(0.0, 28.0)
+                    : _lines[exIdx].product.gstRate;
+                _lines[exIdx] = CartLine(
+                  product: _lines[exIdx].product.copyWith(gstRate: nextGst),
+                  qty: nextQty,
+                  discountPct: _lines[exIdx].discountPct,
+                );
+              } else if (p.stockQty > 0) {
+                final prodWithGst = (act.gstRate != null && act.gstRate != p.gstRate)
+                    ? p.copyWith(gstRate: (p.gstRate + act.gstRate!).clamp(0.0, 28.0))
+                    : p;
+                _lines.add(CartLine(product: prodWithGst, qty: qty.clamp(0.0, p.stockQty)));
+              }
+              msgs.add('+ ${p.name}');
+            } else {
+              msgs.add(
+                act.suggestions.isNotEmpty
+                    ? 'Did you mean ${act.suggestions.first.name}?'
+                    : 'Product "${act.itemName}" not found',
+              );
+            }
+            break;
+          case VoiceActionType.setDiscount:
+            _discountType = act.discountType ?? 'FLAT';
+            _discountCtrl.text = (act.discountValue ?? 0).toStringAsFixed(0);
+            msgs.add('Discount ${_discountCtrl.text}${_discountType == "PERCENT" ? "%" : "₹"}');
+            break;
+          case VoiceActionType.setPayment:
+            _paymentMode = act.paymentMode ?? _paymentMode;
+            msgs.add('Pay: $_paymentMode');
+            break;
+          case VoiceActionType.setCustomer:
+            if (act.customerName != null) _nameCtrl.text = act.customerName!;
+            if (act.customerPhone != null) _phoneCtrl.text = act.customerPhone!;
+            msgs.add('Customer updated');
+            break;
+          case VoiceActionType.removeItem:
+            final t = (act.itemName ?? '').trim();
+            _lines.removeWhere((l) => VoiceBillingParser.phoneticMatch(l.product.name, t));
+            msgs.add('Removed $t');
+            break;
+          case VoiceActionType.clearBill:
+            break;
+        }
+      }
+      widget.onLinesSynced(List.of(_lines));
+      _voiceFeedback = msgs.join(' · ');
+    });
+  }
+
+  Future<void> _toggleVoiceInBill() async {
+    if (_listeningVoice) {
+      await widget.speech.stop();
+      SystemSound.play(SystemSoundType.click);
+      if (mounted) setState(() => _listeningVoice = false);
+      return;
+    }
+
+    setState(() {
+      _voiceBarExpanded = true;
+      _voiceFeedback = 'Listening... Say "5% gst add karo" or "colgate me 12% gst"';
+    });
+
+    final ready = await widget.speech.initialize(
+      onStatus: (st) {
+        if ((st == 'done' || st == 'notListening') && mounted) {
+          setState(() => _listeningVoice = false);
+        }
+      },
+      onError: (_) {
+        if (mounted) setState(() => _listeningVoice = false);
+      },
+    );
+
+    if (!ready) {
+      if (mounted) {
+        setState(() {
+          _listeningVoice = false;
+          _voiceFeedback = 'Mic unavailable — type GST or item command below';
+        });
+      }
+      return;
+    }
+
+    SystemSound.play(SystemSoundType.click);
+    HapticFeedback.mediumImpact();
+    if (mounted) setState(() => _listeningVoice = true);
+    await widget.speech.listen(
+      listenOptions: SpeechListenOptions(partialResults: true),
+      onResult: (res) {
+        if (!mounted) return;
+        setState(() => _voiceBillCtrl.text = res.recognizedWords);
+        if (res.finalResult && res.recognizedWords.trim().isNotEmpty) {
+          setState(() => _listeningVoice = false);
+          _applyVoiceInBill(res.recognizedWords.trim());
+        }
+      },
+    );
+  }
+
+  double get _rawNetSum => _lines.fold(0, (s, l) => s + l.lineNet);
+
+  double get _discountAmount {
+    final val = double.tryParse(_discountCtrl.text.trim()) ?? 0;
+    final manual = val <= 0
+        ? 0.0
+        : _discountType == 'PERCENT'
+        ? (_rawNetSum * (val.clamp(0, 100) / 100))
+        : val.clamp(0, _rawNetSum);
+    return (manual + _couponDiscount).clamp(0, _rawNetSum);
+  }
+
+  Future<void> _applyCoupon() async {
+    final code = _couponCtrl.text.trim().toUpperCase();
+    if (code.isEmpty) return;
+    setState(() => _error = null);
+    try {
+      final disc = await widget.posApi.validateCoupon(
+        widget.session,
+        code: code,
+        subtotal: _rawNetSum,
+      );
+      if (!mounted) return;
+      setState(() {
+        _appliedCouponCode = code;
+        _couponDiscount = disc;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Coupon $code applied (-${formatInr(disc)})')),
+      );
+    } on PosApiException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    }
+  }
+
+  Future<void> _fireKot() async {
+    if (_lines.isEmpty || _firingKot) return;
+    setState(() {
+      _firingKot = true;
+      _error = null;
+    });
+    try {
+      final kot = await widget.posApi.fireKot(widget.session, {
+        'channel': _orderType == 'COUNTER' ? 'DINE_IN' : _orderType,
+        if (_tableCtrl.text.trim().isNotEmpty) 'tableName': _tableCtrl.text.trim(),
+        'customerName':
+            _nameCtrl.text.trim().isEmpty ? 'Walk-in' : _nameCtrl.text.trim(),
+        if (_phoneCtrl.text.trim().isNotEmpty) 'customerPhone': _phoneCtrl.text.trim(),
+        'items': _lines
+            .map(
+              (l) => {
+                'productId': l.product.id,
+                'productName': l.product.name,
+                'unit': l.product.unit,
+                'qty': l.qty,
+                'unitPrice': l.product.sellingPrice,
+                'gstRate': l.product.gstRate,
+                'station': 'MAIN_KITCHEN',
+              },
+            )
+            .toList(),
+      });
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('KOT ${kot.kotNo} sent to Kitchen Display ✓')),
+      );
+    } on PosApiException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } finally {
+      if (mounted) setState(() => _firingKot = false);
+    }
+  }
+
+  Future<void> _submitBill() async {
+    if (_lines.isEmpty || _submitting) return;
+    if (_paymentMode == 'CREDIT' && _phoneCtrl.text.trim().isEmpty) {
+      setState(
+        () => _error = 'Customer mobile number is required for Credit (Udhaar).',
+      );
+      return;
+    }
+
+    setState(() {
+      _submitting = true;
+      _error = null;
+    });
+
+    try {
+      final inv = await widget.posApi.createInvoice(
+        widget.session,
+        {
+          'docType': _docType,
+          'orderType': _orderType,
+          if (_tableCtrl.text.trim().isNotEmpty)
+            'tableName': _tableCtrl.text.trim(),
+          if (_appliedCouponCode != null) 'couponCode': _appliedCouponCode,
+          'customerName':
+              _nameCtrl.text.trim().isEmpty ? 'Walk-in Customer' : _nameCtrl.text.trim(),
+          'customerPhone': _phoneCtrl.text.trim().isEmpty ? null : _phoneCtrl.text.trim(),
+          'customerGstin': _gstinCtrl.text.trim().isEmpty ? null : _gstinCtrl.text.trim().toUpperCase(),
+          'notes': _notesCtrl.text.trim().isEmpty ? null : _notesCtrl.text.trim(),
+          'discountType': _discountType,
+          'discountValue': double.tryParse(_discountCtrl.text.trim()) ?? 0,
+          'paymentMode': _paymentMode,
+          if (_paymentMode == 'CREDIT')
+            'paidAmount': double.tryParse(_creditPaidCtrl.text.trim()) ?? 0,
+          'cashPaid': double.tryParse(_cashCtrl.text.trim()) ?? 0,
+          'upiPaid': double.tryParse(_upiCtrl.text.trim()) ?? 0,
+          'cardPaid': double.tryParse(_cardCtrl.text.trim()) ?? 0,
+          'items': _lines
+              .map(
+                (l) => {
+                  'productId': l.product.id,
+                  'productName': l.product.name,
+                  'unit': l.product.unit,
+                  'unitPrice': l.product.sellingPrice,
+                  'gstRate': l.product.gstRate,
+                  'qty': l.qty,
+                  'discountPct': l.discountPct,
+                },
+              )
+              .toList(),
+        },
+        cartItems: _lines,
+      );
+      if (!mounted) return;
+      Navigator.of(context).pop();
+      widget.onCompleted(inv);
+    } on PosApiException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } catch (_) {
+      if (mounted) setState(() => _error = 'Failed to generate bill.');
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
+  }
+
+  Future<void> _editLineSheet(CartLine line) async {
+    final qtyCtrl = TextEditingController(text: formatQtyClean(line.qty));
+    final priceCtrl = TextEditingController(text: line.product.sellingPrice.toStringAsFixed(0));
+    final gstCtrl = TextEditingController(
+      text: line.product.gstRate.toStringAsFixed(line.product.gstRate % 1 == 0 ? 0 : 1),
+    );
+
+    final ok = await PosFormSheet.show<bool>(
+      context,
+      title: line.product.name,
+      subtitle: 'Edit exact weight/qty, rate ₹ or custom GST %',
+      icon: Icons.edit_rounded,
+      bodyBuilder: (ctx, _) => Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: qtyCtrl,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: InputDecoration(
+                    labelText: 'Qty (${line.product.unit}) • Max ${formatQtyClean(line.product.stockQty)}',
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: TextField(
+                  controller: priceCtrl,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(labelText: 'Unit Price (₹)'),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: gstCtrl,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: const InputDecoration(labelText: 'GST Rate % (0 - 28)'),
+          ),
+        ],
+      ),
+      footerBuilder: (ctx, _) => Row(
+        children: [
+          OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(foregroundColor: PosTheme.danger),
+            onPressed: () {
+              Navigator.pop(ctx, false);
+              setState(() {
+                _lines.removeWhere((x) => x.product.id == line.product.id);
+                widget.onLinesSynced(List.of(_lines));
+              });
+              if (_lines.isEmpty) Navigator.of(context).pop();
+            },
+            icon: const Icon(Icons.delete_outline_rounded, size: 18),
+            label: const Text('Remove'),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: PosTheme.primary),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Update Line'),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    final nextQty = (double.tryParse(qtyCtrl.text.trim()) ?? line.qty)
+        .clamp(0.05, line.product.stockQty);
+    final nextPrice = double.tryParse(priceCtrl.text.trim()) ?? line.product.sellingPrice;
+    final nextGst = (double.tryParse(gstCtrl.text.trim()) ?? line.product.gstRate).clamp(0.0, 28.0);
+    setState(() {
+      final i = _lines.indexWhere((x) => x.product.id == line.product.id);
+      if (i >= 0) {
+        _lines[i] = CartLine(
+          product: line.product.copyWith(sellingPrice: nextPrice, gstRate: nextGst),
+          qty: nextQty,
+          discountPct: line.discountPct,
+        );
+        widget.onLinesSynced(List.of(_lines));
+      }
+    });
+  }
+
+  Widget _billRow(String label, String value, {Color? valueColor}) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Flexible(
+            child: Text(
+              label,
+              style: const TextStyle(fontSize: 12, color: PosTheme.slate),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Text(
+            value,
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w700,
+              color: valueColor ?? PosTheme.ink,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final store = widget.session.store;
+    final upiId = (store?.upiId ?? '').trim();
+    final upiUri = upiId.isNotEmpty
+        ? buildUpiLink(
+            upiId: upiId,
+            upiName: store?.upiName ?? store?.name ?? 'Store Payment',
+            amount: _grandTotal,
+            invoiceNo: 'POS-${DateTime.now().millisecondsSinceEpoch % 10000}',
+          )
+        : '';
+
+    return DraggableScrollableSheet(
+      initialChildSize: 0.9,
+      maxChildSize: 0.96,
+      minChildSize: 0.6,
+      builder: (_, ctrl) {
+        return Container(
+          decoration: const BoxDecoration(
+            color: PosTheme.bg,
+            borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+          ),
+          child: Column(
+            children: [
+              Container(
+                padding: const EdgeInsets.fromLTRB(18, 14, 10, 14),
+                decoration: const BoxDecoration(
+                  color: PosTheme.ink,
+                  borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.receipt_rounded,
+                      color: Color(0xFF34D399),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'View & Bill (${_lines.length} Items • ${formatInr(_grandTotal)})',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 15,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Voice GST / Item Command',
+                      onPressed: _toggleVoiceInBill,
+                      icon: CircleAvatar(
+                        radius: 15,
+                        backgroundColor:
+                            _listeningVoice ? PosTheme.danger : PosTheme.indigo,
+                        child: Icon(
+                          _listeningVoice ? Icons.stop_rounded : Icons.mic_rounded,
+                          color: Colors.white,
+                          size: 17,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: () => Navigator.of(context).pop(),
+                      icon: const Icon(Icons.close, color: Colors.white70),
+                    ),
+                  ],
+                ),
+              ),
+              if (_voiceBarExpanded)
+                Container(
+                  color: _listeningVoice
+                      ? const Color(0xFFFFF1F2)
+                      : const Color(0xFFEEF2FF),
+                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: _voiceBillCtrl,
+                              decoration: InputDecoration(
+                                isDense: true,
+                                filled: true,
+                                fillColor: Colors.white,
+                                hintText: 'Speak or type: "5% gst add karo" or "12% gst"',
+                                suffixIcon: IconButton(
+                                  icon: const Icon(Icons.send_rounded, color: PosTheme.indigo),
+                                  onPressed: () {
+                                    final t = _voiceBillCtrl.text.trim();
+                                    if (t.isNotEmpty) _applyVoiceInBill(t);
+                                  },
+                                ),
+                              ),
+                              onSubmitted: (v) {
+                                if (v.trim().isNotEmpty) _applyVoiceInBill(v.trim());
+                              },
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          IconButton(
+                            icon: Icon(
+                              _listeningVoice ? Icons.stop_circle : Icons.mic_rounded,
+                              color: _listeningVoice ? PosTheme.danger : PosTheme.indigo,
+                            ),
+                            onPressed: _toggleVoiceInBill,
+                          ),
+                        ],
+                      ),
+                      if (_voiceFeedback != null) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          _voiceFeedback!,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: _listeningVoice ? PosTheme.dangerDark : PosTheme.indigo,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              Expanded(
+                child: ListView(
+                  controller: ctrl,
+                  padding: const EdgeInsets.all(14),
+                  children: [
+                    // Quick Voice + GST Merge Chips right at top of Bill
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: [
+                            ActionChip(
+                              avatar: Icon(
+                                _listeningVoice ? Icons.stop_rounded : Icons.mic_rounded,
+                                size: 16,
+                                color: Colors.white,
+                              ),
+                              backgroundColor: _listeningVoice ? PosTheme.danger : PosTheme.indigo,
+                              label: Text(
+                                _listeningVoice ? 'Listening...' : 'Voice GST / Edit',
+                                style: const TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.bold,
+                                  color: Colors.white,
+                                ),
+                              ),
+                              onPressed: _toggleVoiceInBill,
+                            ),
+                            const SizedBox(width: 6),
+                            ActionChip(
+                              backgroundColor: PosTheme.emeraldSoft,
+                              side: const BorderSide(color: PosTheme.primarySoft),
+                              label: const Text(
+                                '+5% GST Merge',
+                                style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: PosTheme.primaryDark),
+                              ),
+                              onPressed: () {
+                                _applyGstToAllOrTarget(gstRate: 5, mergeAdd: true);
+                                setState(() => _voiceFeedback = 'Merged +5% GST across bill items');
+                              },
+                            ),
+                            const SizedBox(width: 6),
+                            for (final slab in [0.0, 5.0, 12.0, 18.0]) ...[
+                              ActionChip(
+                                backgroundColor: Colors.white,
+                                label: Text(
+                                  'All ${slab.toInt()}%',
+                                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+                                ),
+                                onPressed: () => _applyGstToAllOrTarget(gstRate: slab, mergeAdd: false),
+                              ),
+                              const SizedBox(width: 5),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+
+                    // Tax Invoice vs Estimate Switch + Customer GSTIN
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: SegmentedButton<String>(
+                        segments: const [
+                          ButtonSegment(value: 'TAX_INVOICE', label: Text('Tax Invoice (Stock -)'), icon: Icon(Icons.receipt_long_rounded, size: 16)),
+                          ButtonSegment(value: 'ESTIMATE', label: Text('Estimate / Quote'), icon: Icon(Icons.description_outlined, size: 16)),
+                        ],
+                        selected: {_docType},
+                        onSelectionChanged: (s) => setState(() => _docType = s.first),
+                      ),
+                    ),
+
+                    // Cart Lines
+                    Container(
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: PosTheme.border),
+                      ),
+                      child: Column(
+                        children: _lines.map((l) {
+                          return ListTile(
+                            dense: true,
+                            leading: ProductThumbnail(
+                              serverUrl: widget.session.serverUrl,
+                              imageUrl: l.product.imageUrl,
+                              size: 38,
+                              borderRadius: 9,
+                            ),
+                            title: Text(
+                              l.product.name,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w700,
+                                fontSize: 13,
+                              ),
+                            ),
+                            subtitle: Row(
+                              children: [
+                                InkWell(
+                                  onTap: () => _editLineSheet(l),
+                                  child: Text(
+                                    '${formatInr(l.product.sellingPrice)} × ${formatQtyClean(l.qty)} ${l.product.unit} ✎',
+                                    style: const TextStyle(
+                                      fontSize: 11,
+                                      decoration: TextDecoration.underline,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                InkWell(
+                                  onTap: () {
+                                    const slabs = [0.0, 5.0, 12.0, 18.0, 28.0];
+                                    final idx = slabs.indexOf(l.product.gstRate);
+                                    final nextRate = slabs[(idx < 0 ? 0 : idx + 1) % slabs.length];
+                                    setState(() {
+                                      final i = _lines.indexWhere((x) => x.product.id == l.product.id);
+                                      if (i >= 0) {
+                                        _lines[i] = CartLine(
+                                          product: l.product.copyWith(gstRate: nextRate),
+                                          qty: l.qty,
+                                          discountPct: l.discountPct,
+                                        );
+                                        widget.onLinesSynced(List.of(_lines));
+                                      }
+                                    });
+                                  },
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                                    decoration: BoxDecoration(
+                                      color: PosTheme.emeraldSoft,
+                                      borderRadius: BorderRadius.circular(4),
+                                    ),
+                                    child: Text(
+                                      'GST ${l.product.gstRate.toStringAsFixed(l.product.gstRate % 1 == 0 ? 0 : 1)}% ↻',
+                                      style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: PosTheme.primary),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            trailing: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                IconButton(
+                                  icon: const Icon(Icons.remove_circle_outline),
+                                  iconSize: 20,
+                                  onPressed: () {
+                                    final next = l.qty - 1;
+                                    widget.onQtyChanged(l.product.id, next);
+                                    setState(() {
+                                      if (next <= 0) {
+                                        _lines.removeWhere(
+                                          (x) => x.product.id == l.product.id,
+                                        );
+                                      } else {
+                                        final i = _lines.indexWhere(
+                                          (x) => x.product.id == l.product.id,
+                                        );
+                                        if (i >= 0) _lines[i] = l.copyWith(qty: next);
+                                      }
+                                    });
+                                    if (_lines.isEmpty) {
+                                      Navigator.of(context).pop();
+                                    }
+                                  },
+                                ),
+                                Text(
+                                  formatInr(l.lineNet),
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w800,
+                                    fontSize: 13,
+                                  ),
+                                ),
+                                IconButton(
+                                  icon: const Icon(Icons.add_circle_outline),
+                                  iconSize: 20,
+                                  onPressed: (isServiceUnitFlutter(l.product.unit) || l.qty + 1 <= l.product.stockQty)
+                                      ? () {
+                                          widget.onQtyChanged(
+                                            l.product.id,
+                                            l.qty + 1,
+                                          );
+                                          setState(() {
+                                            final i = _lines.indexWhere(
+                                              (x) =>
+                                                  x.product.id == l.product.id,
+                                            );
+                                            if (i >= 0) {
+                                              _lines[i] = l.copyWith(
+                                                qty: l.qty + 1,
+                                              );
+                                            }
+                                          });
+                                        }
+                                      : null,
+                                ),
+                              ],
+                            ),
+                          );
+                        }).toList(),
+                      ),
+                    ),
+
+                    const SizedBox(height: 12),
+
+                    // Customer & Discount (Adapted to Category Permissions)
+                    Builder(
+                      builder: (_) {
+                        final feat =
+                            widget.session.store?.features ??
+                            const CategoryFeaturesModel();
+                        final orderModes = <String>[
+                          'COUNTER',
+                          if (feat.enableTablesKot) 'DINE_IN',
+                          if (feat.enableOnlineOrders || feat.enableTablesKot)
+                            'TAKEAWAY',
+                          if (feat.enableOnlineOrders) ...[
+                            'DELIVERY',
+                            'SWIGGY',
+                            'ZOMATO',
+                          ],
+                        ];
+                        return Container(
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: PosTheme.border),
+                      ),
+                      child: Column(
+                        children: [
+                          if (orderModes.length > 1)
+                            SingleChildScrollView(
+                              scrollDirection: Axis.horizontal,
+                              child: Row(
+                                children: orderModes
+                                    .map(
+                                      (m) => Padding(
+                                        padding: const EdgeInsets.only(right: 6),
+                                        child: ChoiceChip(
+                                          visualDensity: VisualDensity.compact,
+                                          label: Text(m, style: const TextStyle(fontSize: 10.5)),
+                                          selected: _orderType == m,
+                                          onSelected: (_) => setState(() => _orderType = m),
+                                        ),
+                                      ),
+                                    )
+                                    .toList(),
+                              ),
+                            ),
+                          if (_orderType == 'DINE_IN' && feat.enableTablesKot) ...[
+                            const SizedBox(height: 8),
+                            TextField(
+                              controller: _tableCtrl,
+                              decoration: const InputDecoration(
+                                labelText: 'Table / Room / Bay No (e.g. T1, A2)',
+                                isDense: true,
+                                border: OutlineInputBorder(),
+                              ),
+                            ),
+                          ],
+                          const SizedBox(height: 8),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: TextField(
+                                  controller: _nameCtrl,
+                                  onChanged: (_) => setState(() {}),
+                                  decoration: const InputDecoration(
+                                    labelText: 'Customer Name',
+                                    isDense: true,
+                                    border: OutlineInputBorder(),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: TextField(
+                                  controller: _phoneCtrl,
+                                  keyboardType: TextInputType.phone,
+                                  onChanged: (_) => setState(() {}),
+                                  decoration: const InputDecoration(
+                                    labelText: 'Mobile (WhatsApp/Udhaar)',
+                                    isDense: true,
+                                    border: OutlineInputBorder(),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          TextField(
+                            controller: _gstinCtrl,
+                            textCapitalization: TextCapitalization.characters,
+                            decoration: const InputDecoration(
+                              labelText: 'Party GSTIN (Optional - B2B Invoice)',
+                              isDense: true,
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                          Builder(
+                            builder: (_) {
+                              final allCust =
+                                  widget.posApi.offlineSync.snapshot?.customers ??
+                                  const <PosCustomer>[];
+                              if (allCust.isEmpty) return const SizedBox.shrink();
+                              final phoneQ = _phoneCtrl.text.trim().toLowerCase();
+                              final nameQ = _nameCtrl.text.trim().toLowerCase();
+                              final exact = phoneQ.isNotEmpty
+                                  ? allCust.where((c) => c.phone == phoneQ).firstOrNull
+                                  : null;
+                              final matches = allCust.where((c) {
+                                if (exact != null && c.id == exact.id) return false;
+                                if (phoneQ.length >= 2 &&
+                                    c.phone.toLowerCase().contains(phoneQ)) {
+                                  return true;
+                                }
+                                if (nameQ.isNotEmpty &&
+                                    nameQ != 'walk-in customer' &&
+                                    c.name.toLowerCase().contains(nameQ)) {
+                                  return true;
+                                }
+                                return phoneQ.isEmpty &&
+                                    (nameQ.isEmpty || nameQ == 'walk-in customer');
+                              }).take(4).toList();
+                              return Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  if (exact != null) ...[
+                                    const SizedBox(height: 6),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 6,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: exact.balanceDue > 0
+                                            ? PosTheme.amberSoft
+                                            : PosTheme.emeraldSoft,
+                                        borderRadius: BorderRadius.circular(8),
+                                        border: Border.all(
+                                          color: exact.balanceDue > 0
+                                              ? PosTheme.amber
+                                              : PosTheme.primarySoft,
+                                        ),
+                                      ),
+                                      child: Row(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.spaceBetween,
+                                        children: [
+                                          Text(
+                                            'Saved: ${exact.name} (${exact.invoiceCount} bills)',
+                                            style: const TextStyle(
+                                              fontSize: 11.5,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                          Text(
+                                            exact.balanceDue > 0
+                                                ? 'Prev Due: ${formatInr(exact.balanceDue)}'
+                                                : 'No Pending Due',
+                                            style: TextStyle(
+                                              fontSize: 11.5,
+                                              fontWeight: FontWeight.w800,
+                                              color: exact.balanceDue > 0
+                                                  ? PosTheme.danger
+                                                  : PosTheme.primary,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                  if (matches.isNotEmpty) ...[
+                                    const SizedBox(height: 6),
+                                    SizedBox(
+                                      height: 30,
+                                      child: ListView.separated(
+                                        scrollDirection: Axis.horizontal,
+                                        itemCount: matches.length,
+                                        separatorBuilder: (_, _) =>
+                                            const SizedBox(width: 6),
+                                        itemBuilder: (_, idx) {
+                                          final c = matches[idx];
+                                          return ActionChip(
+                                            visualDensity: VisualDensity.compact,
+                                            label: Text(
+                                              c.balanceDue > 0
+                                                  ? '${c.name} (Due ${formatInr(c.balanceDue)})'
+                                                  : '${c.name} • ${c.phone}',
+                                              style: const TextStyle(fontSize: 11),
+                                            ),
+                                            onPressed: () {
+                                              setState(() {
+                                                _nameCtrl.text = c.name;
+                                                _phoneCtrl.text = c.phone;
+                                              });
+                                            },
+                                          );
+                                        },
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              );
+                            },
+                          ),
+                          if (widget.session.store?.features.enableCrmLoyalty ?? true) ...[
+                            const SizedBox(height: 8),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: TextField(
+                                    controller: _couponCtrl,
+                                    textCapitalization: TextCapitalization.characters,
+                                    decoration: const InputDecoration(
+                                      labelText: 'Promo Coupon Code',
+                                      isDense: true,
+                                      border: OutlineInputBorder(),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                OutlinedButton(
+                                  onPressed: _applyCoupon,
+                                  child: Text(_appliedCouponCode != null ? 'Applied ✓' : 'Apply'),
+                                ),
+                              ],
+                            ),
+                          ],
+                          const SizedBox(height: 10),
+                          Row(
+                            children: [
+                              SegmentedButton<String>(
+                                segments: const [
+                                  ButtonSegment(value: 'FLAT', label: Text('₹')),
+                                  ButtonSegment(
+                                    value: 'PERCENT',
+                                    label: Text('%'),
+                                  ),
+                                ],
+                                selected: {_discountType},
+                                onSelectionChanged: (v) =>
+                                    setState(() => _discountType = v.first),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: TextField(
+                                  controller: _discountCtrl,
+                                  keyboardType: TextInputType.number,
+                                  onChanged: (_) => setState(() {}),
+                                  decoration: const InputDecoration(
+                                    labelText: 'Bill Discount',
+                                    isDense: true,
+                                    border: OutlineInputBorder(),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    );
+                      },
+                    ),
+
+                    const SizedBox(height: 12),
+
+                    // Payment Mode
+                    Container(
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: PosTheme.border),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'Payment Method',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 13,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              'CASH',
+                              'UPI',
+                              'CARD',
+                              'SPLIT',
+                              if (widget.session.store?.features.enableCreditLedger ?? true)
+                                'CREDIT',
+                            ]
+                                .map((m) {
+                                  final selected = _paymentMode == m;
+                                  return ChoiceChip(
+                                    label: Text(m == 'UPI' ? 'UPI QR' : m),
+                                    selected: selected,
+                                    selectedColor: PosTheme.primary,
+                                    labelStyle: TextStyle(
+                                      color:
+                                          selected ? Colors.white : PosTheme.ink,
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 12,
+                                    ),
+                                    onSelected: (_) =>
+                                        setState(() => _paymentMode = m),
+                                  );
+                                })
+                                .toList(),
+                          ),
+
+                          if (_paymentMode == 'UPI') ...[
+                            const SizedBox(height: 12),
+                            if (upiUri.isNotEmpty)
+                              Container(
+                                padding: const EdgeInsets.all(12),
+                                decoration: BoxDecoration(
+                                  color: PosTheme.emeraldSoft,
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(color: PosTheme.emerald),
+                                ),
+                                child: Row(
+                                  children: [
+                                    QrImageView(
+                                      data: upiUri,
+                                      size: 96,
+                                      backgroundColor: Colors.white,
+                                    ),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            'Scan & Pay ${formatInr(_grandTotal)}',
+                                            style: const TextStyle(
+                                              fontWeight: FontWeight.w900,
+                                              color: PosTheme.ink,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 4),
+                                          Text(
+                                            'UPI: $upiId',
+                                            style: const TextStyle(
+                                              fontSize: 11.5,
+                                              color: PosTheme.slate,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 2),
+                                          const Text(
+                                            'After GPay payment, tap Complete & Print below',
+                                            style: TextStyle(
+                                              fontSize: 10.5,
+                                              color: PosTheme.emerald,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              )
+                            else
+                              const Text(
+                                'Tip: Set your Store UPI ID in More → Store Settings to display live UPI QR.',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  color: PosTheme.amber,
+                                ),
+                              ),
+                          ],
+
+                          if (_paymentMode == 'SPLIT') ...[
+                            const SizedBox(height: 10),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: TextField(
+                                    controller: _cashCtrl,
+                                    keyboardType: TextInputType.number,
+                                    decoration: const InputDecoration(
+                                      labelText: 'Cash ₹',
+                                      isDense: true,
+                                      border: OutlineInputBorder(),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                Expanded(
+                                  child: TextField(
+                                    controller: _upiCtrl,
+                                    keyboardType: TextInputType.number,
+                                    decoration: const InputDecoration(
+                                      labelText: 'UPI ₹',
+                                      isDense: true,
+                                      border: OutlineInputBorder(),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                Expanded(
+                                  child: TextField(
+                                    controller: _cardCtrl,
+                                    keyboardType: TextInputType.number,
+                                    decoration: const InputDecoration(
+                                      labelText: 'Card ₹',
+                                      isDense: true,
+                                      border: OutlineInputBorder(),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+
+                          if (_paymentMode == 'CREDIT') ...[
+                            const SizedBox(height: 10),
+                            TextField(
+                              controller: _creditPaidCtrl,
+                              keyboardType: TextInputType.number,
+                              decoration: const InputDecoration(
+                                labelText: 'Paid Now (₹0 if full Udhaar)',
+                                isDense: true,
+                                border: OutlineInputBorder(),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+
+                    // Complete Bill & GST Summary Card
+                    Builder(
+                      builder: (_) {
+                        final bt = _billTotals;
+                        final cgst = bt.taxAmount / 2;
+                        return Container(
+                          margin: const EdgeInsets.only(top: 12),
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(color: PosTheme.border),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              const Text(
+                                'BILL & TAX BREAKDOWN',
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: PosTheme.muted,
+                                  letterSpacing: 0.7,
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              _billRow('Items Subtotal', formatInr(bt.subtotal)),
+                              if (bt.discountAmount > 0)
+                                _billRow('Discount', '-${formatInr(bt.discountAmount)}', valueColor: PosTheme.primary),
+                              _billRow('Taxable Amount', formatInr(bt.taxableValue)),
+                              _billRow(
+                                'GST Tax (CGST ${formatInr(cgst)} + SGST ${formatInr(cgst)})',
+                                formatInr(bt.taxAmount),
+                                valueColor: PosTheme.indigo,
+                              ),
+                              if (bt.roundOff.abs() > 0.001)
+                                _billRow('Round Off', bt.roundOff.toStringAsFixed(2)),
+                              const Divider(height: 16),
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                children: [
+                                  const Text(
+                                    'GRAND TOTAL',
+                                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w900, color: PosTheme.ink),
+                                  ),
+                                  Text(
+                                    formatInr(bt.grandTotal),
+                                    style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: PosTheme.primary),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+
+                    if (_error != null) ...[
+                      const SizedBox(height: 10),
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFEF2F2),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Text(
+                          _error!,
+                          style: const TextStyle(
+                            color: PosTheme.dangerDark,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.fromLTRB(16, 10, 16, 18),
+                decoration: const BoxDecoration(
+                  color: Colors.white,
+                  border: Border(top: BorderSide(color: PosTheme.border)),
+                ),
+                child: Row(
+                  children: [
+                    if ((widget.session.store?.features.enableTablesKot ?? false) ||
+                        (widget.session.store?.features.enableKdsKitchen ?? false)) ...[
+                      OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: const Color(0xFFEA580C),
+                          side: const BorderSide(color: Color(0xFFFDBA74)),
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 15),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                        ),
+                        onPressed: _firingKot || _submitting ? null : _fireKot,
+                        icon: const Icon(Icons.soup_kitchen_rounded, size: 18),
+                        label: Text(_firingKot ? '...' : 'KOT'),
+                      ),
+                      const SizedBox(width: 8),
+                    ],
+                    Expanded(
+                      child: FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: PosTheme.emerald,
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(vertical: 15),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                        ),
+                        onPressed: _submitting ? null : _submitBill,
+                        icon: const Icon(Icons.print_rounded),
+                        label: Text(
+                          _submitting
+                              ? 'Generating Bill...'
+                              : 'Complete & Print • ${formatInr(_grandTotal)}',
+                          style: const TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
