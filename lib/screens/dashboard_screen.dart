@@ -794,6 +794,166 @@ class _DashboardScreenState extends State<DashboardScreen> {
             ),
           ],
 
+          if (_alerts != null &&
+              (_alerts!.expiredCount > 0 ||
+                  _alerts!.expiringSoonCount > 0 ||
+                  _alerts!.deadStockCount > 0)) ...[
+            const SizedBox(height: 16),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Text(
+                  'Expiry (≤25d) & Dead Stock Radar',
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w800,
+                    color: PosTheme.ink,
+                  ),
+                ),
+                TextButton(
+                  onPressed: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => AlertsScreen(
+                        posApi: widget.posApi,
+                        session: widget.session,
+                      ),
+                    ),
+                  ),
+                  child: const Text('All Alerts →'),
+                ),
+              ],
+            ),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: PosTheme.border),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      Chip(
+                        avatar: const Icon(Icons.event_busy_rounded, size: 15, color: PosTheme.danger),
+                        label: Text(
+                          'Expiring ≤25d: ${_alerts!.expiredCount + _alerts!.expiringSoonCount}',
+                          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+                        ),
+                        backgroundColor: PosTheme.dangerSoft,
+                        side: BorderSide.none,
+                      ),
+                      Chip(
+                        avatar: const Icon(Icons.inventory_2_outlined, size: 15, color: PosTheme.indigo),
+                        label: Text(
+                          'Not Selling: ${_alerts!.deadStockCount} (${formatInr(_alerts!.totalDeadStockValue)})',
+                          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+                        ),
+                        backgroundColor: const Color(0xFFEEF2FF),
+                        side: BorderSide.none,
+                      ),
+                    ],
+                  ),
+                  for (final ex in [..._alerts!.expired, ..._alerts!.expiringSoon].take(3))
+                    ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.schedule_rounded, size: 18, color: PosTheme.danger),
+                      title: Text(ex.name, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+                      subtitle: Text(
+                        'Stock: ${formatQtyClean(ex.stockQty)} ${ex.unit}',
+                        style: const TextStyle(fontSize: 11, color: PosTheme.muted),
+                      ),
+                      trailing: Text(
+                        ex.daysUntilExpiry < 0 ? 'EXPIRED' : '${ex.daysUntilExpiry}d left',
+                        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: PosTheme.danger),
+                      ),
+                    ),
+                  for (final ds in _alerts!.deadStock.take(2))
+                    ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.pause_circle_outline_rounded, size: 18, color: PosTheme.indigo),
+                      title: Text(ds.name, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+                      subtitle: const Text(
+                        'Slow / Non-selling item',
+                        style: TextStyle(fontSize: 11, color: PosTheme.muted),
+                      ),
+                      trailing: Text(
+                        formatInr(ds.blockedCapital),
+                        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: PosTheme.indigo),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+
+          if (_remindersPayload != null &&
+              _remindersPayload!.reminders
+                  .where((r) => r.type == 'PAYMENT_DUE' && r.status == 'PENDING')
+                  .isNotEmpty) ...[
+            const SizedBox(height: 16),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Text(
+                  'Udhar Payment Reminders',
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w800,
+                    color: PosTheme.ink,
+                  ),
+                ),
+                TextButton(
+                  onPressed: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => RemindersScreen(
+                        posApi: widget.posApi,
+                        session: widget.session,
+                      ),
+                    ),
+                  ),
+                  child: const Text('All →'),
+                ),
+              ],
+            ),
+            Container(
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: PosTheme.amber.withValues(alpha: 0.5)),
+              ),
+              child: Column(
+                children: _remindersPayload!.reminders
+                    .where((r) => r.type == 'PAYMENT_DUE' && r.status == 'PENDING')
+                    .take(4)
+                    .map(
+                      (r) => ListTile(
+                        dense: true,
+                        leading: const Icon(Icons.notifications_active_rounded, color: PosTheme.amber, size: 20),
+                        title: Text(
+                          r.title,
+                          style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5),
+                        ),
+                        subtitle: Text(
+                          r.dueAt != null ? 'Due: ${r.dueAt!.substring(0, 10)}' : r.message,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 11),
+                        ),
+                      ),
+                    )
+                    .toList(),
+              ),
+            ),
+          ],
+
           const SizedBox(height: 16),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,

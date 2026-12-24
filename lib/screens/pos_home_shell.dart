@@ -4,6 +4,7 @@ import '../models/pos_models.dart';
 import '../models/scanner_models.dart';
 import '../services/pos_api.dart';
 import '../theme/pos_theme.dart';
+import '../widgets/brand_logo.dart';
 import 'bills_screen.dart';
 import 'dashboard_screen.dart';
 import 'ledger_screen.dart';
@@ -256,7 +257,7 @@ class _PosHomeShellState extends State<PosHomeShell> {
   Widget build(BuildContext context) {
     final tabs = _buildTabs();
     final safeIdx = _tabIndex.clamp(0, tabs.length - 1);
-    final storeName = widget.session.store?.name ?? 'VastraBill POS';
+    final storeName = widget.session.store?.name ?? 'BillBadshah POS';
 
     return Scaffold(
       backgroundColor: PosTheme.bg,
@@ -267,18 +268,7 @@ class _PosHomeShellState extends State<PosHomeShell> {
         titleSpacing: 14,
         title: Row(
           children: [
-            Container(
-              padding: const EdgeInsets.all(6),
-              decoration: BoxDecoration(
-                color: PosTheme.primary,
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: const Icon(
-                Icons.point_of_sale_rounded,
-                color: Colors.white,
-                size: 18,
-              ),
-            ),
+            const BillBadshahLogo(size: 32, borderRadius: 9),
             const SizedBox(width: 10),
             Expanded(
               child: Column(

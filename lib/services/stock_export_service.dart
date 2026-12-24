@@ -122,7 +122,7 @@ class StockExportService {
     StoreProfile? store,
     List<PosProduct> products,
   ) async {
-    final storeName = store?.name ?? 'VastraBill Store';
+    final storeName = store?.name ?? 'BillBadshah Store';
     final now = DateTime.now();
     final dateStr =
         '${now.day.toString().padLeft(2, '0')}-${now.month.toString().padLeft(2, '0')}-${now.year} '

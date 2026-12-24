@@ -98,7 +98,7 @@ class _ReceiptSheetState extends State<ReceiptSheet> {
   Widget build(BuildContext context) {
     final inv = widget.invoice;
     final store = inv.store ?? widget.fallbackStore;
-    final storeName = store?.name ?? 'VastraBill Store';
+    final storeName = store?.name ?? 'BillBadshah Store';
     final upiId = (store?.upiId ?? '').trim();
     final upiUri = upiId.isNotEmpty
         ? buildUpiLink(

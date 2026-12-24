@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../models/customer_models.dart';
 import '../services/customer_api.dart';
 import '../theme/pos_theme.dart';
+import '../widgets/brand_logo.dart';
 import 'customer_bills_screen.dart';
 import 'customer_orders_screen.dart';
 import 'customer_stores_screen.dart';
@@ -76,16 +77,31 @@ class _CustomerHomeShellState extends State<CustomerHomeShell> {
         backgroundColor: PosTheme.ink,
         foregroundColor: Colors.white,
         elevation: 0,
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        title: Row(
           children: [
-            Text(
-              titles[_tabIndex],
-              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
-            ),
-            Text(
-              '${widget.session.customer.name} • 📞 ${widget.session.customer.phone}',
-              style: const TextStyle(fontSize: 11, color: Colors.white70),
+            const BillBadshahLogo(size: 32, borderRadius: 9),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    titles[_tabIndex],
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  Text(
+                    '${widget.session.customer.name} • ${widget.session.customer.phone}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 11, color: Colors.white70),
+                  ),
+                ],
+              ),
             ),
           ],
         ),

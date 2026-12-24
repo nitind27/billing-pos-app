@@ -19,19 +19,19 @@ void main() {
     final api = ScannerApi();
     expect(api.normalizeUrl('192.168.1.10:3000/'), 'http://192.168.1.10:3000');
     expect(
-      api.normalizeUrl('pos.codeatinfotech.com/'),
-      'https://pos.codeatinfotech.com',
+      api.normalizeUrl('billbadshah.in/'),
+      'https://billbadshah.in',
     );
     expect(
-      api.normalizeUrl('https://pos.codeatinfotech.com/'),
-      'https://pos.codeatinfotech.com',
+      api.normalizeUrl('https://billbadshah.in/'),
+      'https://billbadshah.in',
     );
 
     final parsed = api.parsePairingQr(
-      '{"t":"BILLIN_SCANNER","u":"https://pos.codeatinfotech.com/","c":"K7M4P2","k":"tok123"}',
+      '{"t":"BILLIN_SCANNER","u":"https://billbadshah.in/","c":"K7M4P2","k":"tok123"}',
     );
     expect(parsed, isNotNull);
-    expect(parsed!['url'], 'https://pos.codeatinfotech.com');
+    expect(parsed!['url'], 'https://billbadshah.in');
     expect(parsed['code'], 'K7M4P2');
     expect(parsed['token'], 'tok123');
 
@@ -373,10 +373,10 @@ void main() {
   test('PosProduct resolves relative & external imageUrl paths cleanly', () {
     expect(
       PosProduct.resolveImageUrl(
-        'https://pos.codeatinfotech.com',
+        'https://billbadshah.in',
         '/api/uploads/products/test_123.jpg',
       ),
-      'https://pos.codeatinfotech.com/api/uploads/products/test_123.jpg',
+      'https://billbadshah.in/api/uploads/products/test_123.jpg',
     );
     expect(
       PosProduct.resolveImageUrl(
@@ -386,7 +386,7 @@ void main() {
       'https://cdn.example.com/item.png',
     );
     expect(
-      PosProduct.resolveImageUrl('https://pos.codeatinfotech.com', ''),
+      PosProduct.resolveImageUrl('https://billbadshah.in', ''),
       isNull,
     );
 
@@ -770,7 +770,7 @@ void main() {
 
     await tester.tap(find.text('User / Customer'));
     await tester.pumpAndSettle();
-    expect(find.text('VastraBill Customer'), findsOneWidget);
+    expect(find.text('BillBadshah Customer'), findsOneWidget);
     expect(find.text('Sign in with Mobile Number'), findsOneWidget);
     expect(find.text('Use Demo'), findsOneWidget);
     expect(find.text('New Registration'), findsOneWidget);
@@ -800,6 +800,9 @@ void main() {
     await tester.pumpWidget(const BillinPosScannerApp());
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
+    expect(find.text('help@billbadshah.in'), findsOneWidget);
+    expect(find.text('+91 87359 95467'), findsOneWidget);
+    expect(find.text('billbadshah.in'), findsOneWidget);
 
     await tester.tap(find.text('User / Customer'));
     await tester.pumpAndSettle();

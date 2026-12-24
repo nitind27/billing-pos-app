@@ -142,8 +142,217 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
   }
 
   void _onSearchChanged(String _) {
+    setState(() {});
     _debounce?.cancel();
-    _debounce = Timer(const Duration(milliseconds: 300), _loadProducts);
+    _debounce = Timer(const Duration(milliseconds: 220), _loadProducts);
+  }
+
+  static bool _isWeightUnit(String unit) {
+    final u = unit.trim().toLowerCase();
+    return const {'kg', 'g', 'gm', 'ltr', 'ml', 'ft', 'mtr'}.contains(u);
+  }
+
+  List<PosProduct> get _searchSuggestions {
+    final q = _searchController.text.trim().toLowerCase();
+    if (q.isEmpty) return const [];
+    final pool = <PosProduct>[..._products];
+    final seen = {for (final p in pool) p.id};
+    for (final cp in widget.posApi.offlineSync.snapshot?.products ?? const <PosProduct>[]) {
+      if (seen.add(cp.id)) pool.add(cp);
+    }
+    return pool
+        .where(
+          (p) =>
+              p.name.toLowerCase().contains(q) ||
+              p.barcode.toLowerCase().contains(q) ||
+              p.sku.toLowerCase().contains(q) ||
+              (p.brand ?? '').toLowerCase().contains(q),
+        )
+        .take(5)
+        .toList();
+  }
+
+  Future<void> _lookupSubmittedBarcode(String rawCode) async {
+    final code = rawCode.trim();
+    if (code.isEmpty) return;
+    final clean = code.toLowerCase();
+    for (final p in _products) {
+      if (p.barcode.toLowerCase() == clean || p.sku.toLowerCase() == clean) {
+        if (_addToCart(p, 1)) {
+          _searchController.clear();
+          _showMsg('Added ${p.name} to bill');
+          _loadProducts();
+        }
+        return;
+      }
+    }
+    try {
+      final res = await widget.posApi.lookupBarcode(widget.session, code);
+      if (!mounted) return;
+      if (res.inStoreProduct != null && _addToCart(res.inStoreProduct!, 1)) {
+        _searchController.clear();
+        _showMsg('Added ${res.inStoreProduct!.name} to bill');
+        _loadProducts();
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _openWeightPriceSheet(PosProduct product) async {
+    final unitLower = product.unit.trim().toLowerCase();
+    final isKgOrLtr = unitLower == 'kg' || unitLower == 'ltr';
+    String mode = isKgOrLtr ? 'RUPEES' : 'QTY';
+    final rupeesCtrl = TextEditingController(text: '20');
+    final gramsCtrl = TextEditingController(text: '250');
+    final qtyCtrl = TextEditingController(text: '1');
+    final rateCtrl = TextEditingController(
+      text: product.sellingPrice.toStringAsFixed(product.sellingPrice % 1 == 0 ? 0 : 2),
+    );
+
+    final ok = await PosFormSheet.show<bool>(
+      context,
+      title: product.name,
+      subtitle: 'Stock: ${formatQtyClean(product.stockQty)} ${product.unit} • Std ${formatInr(product.sellingPrice)}/${product.unit}',
+      icon: Icons.scale_rounded,
+      bodyBuilder: (ctx, setSheetState) {
+        final rate = (double.tryParse(rateCtrl.text.trim()) ?? product.sellingPrice)
+            .clamp(0.5, 999999.0);
+        final rs = double.tryParse(rupeesCtrl.text.trim()) ?? 0;
+        final gm = double.tryParse(gramsCtrl.text.trim()) ?? 0;
+        final qDirect = double.tryParse(qtyCtrl.text.trim()) ?? 0;
+
+        final calcQty = mode == 'RUPEES'
+            ? double.parse((rs / rate).toStringAsFixed(3))
+            : mode == 'GRAMS'
+            ? double.parse((isKgOrLtr ? gm / 1000 : gm).toStringAsFixed(3))
+            : double.parse(qDirect.toStringAsFixed(3));
+        final calcUnitPrice = (mode == 'RUPEES' && calcQty > 0)
+            ? double.parse((rs / calcQty).toStringAsFixed(2))
+            : rate;
+        final totalDisplay = mode == 'RUPEES' ? rs : (calcQty * rate);
+        final gramsEq = isKgOrLtr ? (calcQty * 1000).round() : calcQty;
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SegmentedButton<String>(
+              segments: [
+                const ButtonSegment(value: 'RUPEES', label: Text('By ₹ Amt')),
+                ButtonSegment(value: 'GRAMS', label: Text(isKgOrLtr ? 'By Grams' : 'Units')),
+                const ButtonSegment(value: 'QTY', label: Text('Qty & Rate')),
+              ],
+              selected: {mode},
+              onSelectionChanged: (s) => setSheetState(() => mode = s.first),
+            ),
+            const SizedBox(height: 12),
+            if (mode == 'RUPEES') ...[
+              TextField(
+                controller: rupeesCtrl,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                onChanged: (_) => setSheetState(() {}),
+                decoration: const InputDecoration(
+                  labelText: 'Customer Rupees Amount (₹)',
+                  prefixText: '₹ ',
+                ),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [10, 20, 30, 50, 100, 200].map((amt) {
+                  return ActionChip(
+                    label: Text('₹$amt', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                    onPressed: () {
+                      rupeesCtrl.text = '$amt';
+                      setSheetState(() {});
+                    },
+                  );
+                }).toList(),
+              ),
+            ] else if (mode == 'GRAMS') ...[
+              TextField(
+                controller: gramsCtrl,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                onChanged: (_) => setSheetState(() {}),
+                decoration: InputDecoration(
+                  labelText: unitLower == 'ltr' ? 'Millilitres (ml)' : 'Exact Grams (g)',
+                ),
+              ),
+              if (isKgOrLtr) ...[
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [50, 100, 250, 500, 750, 1000].map((g) {
+                    return ActionChip(
+                      label: Text(
+                        g >= 1000 ? '1${product.unit}' : '$g${unitLower == 'ltr' ? 'ml' : 'g'}',
+                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+                      ),
+                      onPressed: () {
+                        gramsCtrl.text = '$g';
+                        setSheetState(() {});
+                      },
+                    );
+                  }).toList(),
+                ),
+              ],
+            ] else ...[
+              TextField(
+                controller: qtyCtrl,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                onChanged: (_) => setSheetState(() {}),
+                decoration: InputDecoration(labelText: 'Quantity (${product.unit})'),
+              ),
+            ],
+            const SizedBox(height: 10),
+            TextField(
+              controller: rateCtrl,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              onChanged: (_) => setSheetState(() {}),
+              decoration: InputDecoration(labelText: 'Manual Rate Override (₹/${product.unit})'),
+            ),
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: PosTheme.emeraldSoft,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: PosTheme.primarySoft),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    'Deduct: ${formatQtyClean(calcQty)} ${product.unit}${isKgOrLtr ? ' ($gramsEq${unitLower == 'ltr' ? 'ml' : 'g'})' : ''}',
+                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: PosTheme.primaryDark),
+                  ),
+                  Text(
+                    formatInr(totalDisplay),
+                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w900, color: PosTheme.emerald),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            FilledButton.icon(
+              style: FilledButton.styleFrom(backgroundColor: PosTheme.primary),
+              onPressed: calcQty > 0
+                  ? () {
+                      final added = _addToCart(product, calcQty, calcUnitPrice);
+                      if (added) Navigator.pop(ctx, true);
+                    }
+                  : null,
+              icon: const Icon(Icons.add_shopping_cart_rounded, size: 18),
+              label: const Text('Add to Bill'),
+            ),
+          ],
+        );
+      },
+    );
+    if (ok == true && mounted) {
+      _showMsg('Added ${product.name} to bill');
+    }
   }
 
   double _cartQtyFor(String productId) {
@@ -153,16 +362,17 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
     return 0;
   }
 
-  bool _addToCart(PosProduct product, [double qty = 1]) {
+  bool _addToCart(PosProduct product, [double qty = 1, double? customPrice]) {
     final isSvc = isServiceUnitFlutter(product.unit);
     if (!isSvc && product.stockQty <= 0) {
       _showMsg('${product.name} is out of stock.', isError: true);
       return false;
     }
+    final cleanStep = double.parse(qty.toStringAsFixed(3));
     final existingIdx = _cart.indexWhere((l) => l.product.id == product.id);
     if (existingIdx >= 0) {
       final existing = _cart[existingIdx];
-      final nextQty = existing.qty + qty;
+      final nextQty = double.parse((existing.qty + cleanStep).toStringAsFixed(3));
       if (!isSvc && nextQty > product.stockQty) {
         HapticFeedback.vibrate();
         _showMsg(
@@ -173,11 +383,14 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
       }
       HapticFeedback.selectionClick();
       setState(() {
-        _cart[existingIdx] = existing.copyWith(qty: nextQty);
+        _cart[existingIdx] = existing.copyWith(
+          qty: nextQty,
+          customPrice: customPrice,
+        );
       });
       return true;
     }
-    if (!isSvc && qty > product.stockQty) {
+    if (!isSvc && cleanStep > product.stockQty) {
       HapticFeedback.vibrate();
       _showMsg(
         'Only ${formatQtyClean(product.stockQty)} ${product.unit} left in stock.',
@@ -187,7 +400,7 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
     }
     HapticFeedback.selectionClick();
     setState(() {
-      _cart.add(CartLine(product: product, qty: qty));
+      _cart.add(CartLine(product: product, qty: cleanStep, customPrice: customPrice));
     });
     return true;
   }
@@ -1062,6 +1275,8 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
                     child: TextField(
                       controller: _searchController,
                       onChanged: _onSearchChanged,
+                      textInputAction: TextInputAction.search,
+                      onSubmitted: _lookupSubmittedBarcode,
                       decoration: InputDecoration(
                         hintText: 'Search item, barcode, SKU...',
                         prefixIcon: const Icon(Icons.search_rounded, size: 20),
@@ -1198,6 +1413,74 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
                   ],
                 ],
               ),
+              if (_searchSuggestions.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                SizedBox(
+                  height: 52,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    itemCount: _searchSuggestions.length,
+                    separatorBuilder: (_, _) => const SizedBox(width: 6),
+                    itemBuilder: (_, idx) {
+                      final sg = _searchSuggestions[idx];
+                      final out = !isServiceUnitFlutter(sg.unit) && sg.stockQty <= 0;
+                      return Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: PosTheme.emeraldSoft,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: PosTheme.primarySoft),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            InkWell(
+                              onTap: out ? null : () => _addToCart(sg, 1),
+                              child: Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  ConstrainedBox(
+                                    constraints: const BoxConstraints(maxWidth: 130),
+                                    child: Text(
+                                      sg.name,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
+                                    ),
+                                  ),
+                                  Text(
+                                    '${formatInr(sg.sellingPrice)}/${sg.unit} • ${formatQtyClean(sg.stockQty)} left',
+                                    style: const TextStyle(fontSize: 10, color: PosTheme.slate),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            if (!out) ...[
+                              const SizedBox(width: 6),
+                              InkWell(
+                                onTap: () => _openWeightPriceSheet(sg),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                                  decoration: BoxDecoration(
+                                    color: PosTheme.amberSoft,
+                                    borderRadius: BorderRadius.circular(7),
+                                    border: Border.all(color: PosTheme.amber),
+                                  ),
+                                  child: const Text(
+                                    '₹/g',
+                                    style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: PosTheme.amber),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
               const SizedBox(height: 8),
               // Category Pills + Loose Item + Grid/List Switch
               Row(
@@ -1605,7 +1888,27 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
                                         ],
                                       ),
                                     )
-                                  else
+                                  else ...[
+                                    if (!out && (p.allowDecimalQty || _isWeightUnit(p.unit)))
+                                      Padding(
+                                        padding: const EdgeInsets.only(right: 4),
+                                        child: InkWell(
+                                          onTap: () => _openWeightPriceSheet(p),
+                                          borderRadius: BorderRadius.circular(7),
+                                          child: Container(
+                                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                                            decoration: BoxDecoration(
+                                              color: PosTheme.amberSoft,
+                                              borderRadius: BorderRadius.circular(7),
+                                              border: Border.all(color: PosTheme.amber),
+                                            ),
+                                            child: const Text(
+                                              '₹/g',
+                                              style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: PosTheme.amber),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
                                     Container(
                                       padding: const EdgeInsets.symmetric(
                                         horizontal: 10,
@@ -1628,6 +1931,7 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
                                         ),
                                       ),
                                     ),
+                                  ],
                                 ],
                               ),
                             ],
@@ -1786,6 +2090,7 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
   String _orderType = 'COUNTER';
   String _discountType = 'FLAT';
   String _paymentMode = 'CASH';
+  DateTime _creditDueDate = DateTime.now().add(const Duration(days: 7));
   String? _appliedCouponCode;
   double _couponDiscount = 0;
   bool _firingKot = false;
@@ -2198,8 +2503,10 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
           'discountType': _discountType,
           'discountValue': double.tryParse(_discountCtrl.text.trim()) ?? 0,
           'paymentMode': _paymentMode,
-          if (_paymentMode == 'CREDIT')
+          if (_paymentMode == 'CREDIT') ...{
             'paidAmount': double.tryParse(_creditPaidCtrl.text.trim()) ?? 0,
+            'dueDate': '${_creditDueDate.year.toString().padLeft(4, '0')}-${_creditDueDate.month.toString().padLeft(2, '0')}-${_creditDueDate.day.toString().padLeft(2, '0')}',
+          },
           'cashPaid': double.tryParse(_cashCtrl.text.trim()) ?? 0,
           'upiPaid': double.tryParse(_upiCtrl.text.trim()) ?? 0,
           'cardPaid': double.tryParse(_cardCtrl.text.trim()) ?? 0,
@@ -2209,7 +2516,7 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
                   'productId': l.product.id,
                   'productName': l.product.name,
                   'unit': l.product.unit,
-                  'unitPrice': l.product.sellingPrice,
+                  'unitPrice': l.effectivePrice,
                   'gstRate': l.product.gstRate,
                   'qty': l.qty,
                   'discountPct': l.discountPct,
@@ -2303,16 +2610,17 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
     );
     if (ok != true) return;
     final nextQty = (double.tryParse(qtyCtrl.text.trim()) ?? line.qty)
-        .clamp(0.05, line.product.stockQty);
-    final nextPrice = double.tryParse(priceCtrl.text.trim()) ?? line.product.sellingPrice;
+        .clamp(0.001, line.product.stockQty);
+    final nextPrice = double.tryParse(priceCtrl.text.trim()) ?? line.effectivePrice;
     final nextGst = (double.tryParse(gstCtrl.text.trim()) ?? line.product.gstRate).clamp(0.0, 28.0);
     setState(() {
       final i = _lines.indexWhere((x) => x.product.id == line.product.id);
       if (i >= 0) {
         _lines[i] = CartLine(
           product: line.product.copyWith(sellingPrice: nextPrice, gstRate: nextGst),
-          qty: nextQty,
+          qty: double.parse(nextQty.toStringAsFixed(3)),
           discountPct: line.discountPct,
+          customPrice: nextPrice,
         );
         widget.onLinesSynced(List.of(_lines));
       }
@@ -3104,6 +3412,44 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
                                 isDense: true,
                                 border: OutlineInputBorder(),
                               ),
+                            ),
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                const Text(
+                                  'Due Date (Auto Reminder):',
+                                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+                                ),
+                                ...[3, 7, 15, 30].map((d) => ActionChip(
+                                      label: Text('+${d}d', style: const TextStyle(fontSize: 10.5)),
+                                      visualDensity: VisualDensity.compact,
+                                      onPressed: () => setState(
+                                        () => _creditDueDate = DateTime.now().add(Duration(days: d)),
+                                      ),
+                                    )),
+                                OutlinedButton.icon(
+                                  style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact),
+                                  onPressed: () async {
+                                    final picked = await showDatePicker(
+                                      context: context,
+                                      initialDate: _creditDueDate,
+                                      firstDate: DateTime.now(),
+                                      lastDate: DateTime.now().add(const Duration(days: 365)),
+                                    );
+                                    if (picked != null) {
+                                      setState(() => _creditDueDate = picked);
+                                    }
+                                  },
+                                  icon: const Icon(Icons.calendar_today_rounded, size: 13),
+                                  label: Text(
+                                    '${_creditDueDate.day.toString().padLeft(2, '0')}/${_creditDueDate.month.toString().padLeft(2, '0')}/${_creditDueDate.year}',
+                                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
+                                  ),
+                                ),
+                              ],
                             ),
                           ],
                         ],

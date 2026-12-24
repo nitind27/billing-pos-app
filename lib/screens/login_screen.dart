@@ -3,12 +3,14 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../config/brand_config.dart';
 import '../models/customer_models.dart';
 import '../models/pos_models.dart';
 import '../services/customer_api.dart';
 import '../services/pos_api.dart';
 import '../services/scanner_api.dart';
 import '../theme/pos_theme.dart';
+import '../widgets/brand_logo.dart';
 import '../widgets/customer_avatar.dart';
 
 class LoginScreen extends StatefulWidget {
@@ -262,22 +264,7 @@ class _LoginScreenState extends State<LoginScreen> {
                       children: [
                         Row(
                           children: [
-                            Container(
-                              padding: const EdgeInsets.all(9),
-                              decoration: BoxDecoration(
-                                color: _isCustomerPortal
-                                    ? const Color(0xFF34D399)
-                                    : PosTheme.primaryBright,
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              child: Icon(
-                                _isCustomerPortal
-                                    ? Icons.storefront_rounded
-                                    : Icons.shopping_bag_outlined,
-                                color: PosTheme.inkDeep,
-                                size: 22,
-                              ),
-                            ),
+                            const BillBadshahLogo(size: 42, borderRadius: 12),
                             const SizedBox(width: 10),
                             Expanded(
                               child: Column(
@@ -285,8 +272,8 @@ class _LoginScreenState extends State<LoginScreen> {
                                 children: [
                                   Text(
                                     _isCustomerPortal
-                                        ? 'VastraBill Customer'
-                                        : 'VastraBill POS',
+                                        ? 'BillBadshah Customer'
+                                        : 'BillBadshah POS',
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: const TextStyle(
@@ -1097,6 +1084,9 @@ class _LoginScreenState extends State<LoginScreen> {
                         ],
                       ),
                     ),
+
+                  const SizedBox(height: 12),
+                  const SupportContactCard(compact: true),
                 ],
               ),
             ),

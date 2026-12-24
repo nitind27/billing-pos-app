@@ -23,7 +23,7 @@ class BillinPosScannerApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'VastraBill POS',
+      title: 'BillBadshah POS',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         brightness: Brightness.light,

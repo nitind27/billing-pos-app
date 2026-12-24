@@ -46,7 +46,7 @@ class ReceiptPrinter {
     StoreProfile? fallbackStore,
   ) async {
     final store = invoice.store ?? fallbackStore;
-    final storeName = store?.name ?? 'VastraBill Store';
+    final storeName = store?.name ?? 'BillBadshah Store';
     final upiId = (store?.upiId ?? '').trim();
     final upiUri = upiId.isNotEmpty
         ? buildUpiLink(
@@ -373,7 +373,7 @@ class ReceiptPrinter {
     String? overridePhone,
   }) async {
     final store = invoice.store ?? fallbackStore;
-    final storeName = store?.name ?? 'VastraBill Store';
+    final storeName = store?.name ?? 'BillBadshah Store';
     final lines = invoice.items
         .map(
           (i) =>
@@ -409,7 +409,7 @@ class ReceiptPrinter {
     StoreProfile? fallbackStore,
   ) async {
     final store = fallbackStore;
-    final storeName = store?.name ?? 'VastraBill Store';
+    final storeName = store?.name ?? 'BillBadshah Store';
     final doc = pw.Document();
 
     String pdfInr(double amt) =>

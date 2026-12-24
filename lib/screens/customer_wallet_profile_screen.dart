@@ -5,6 +5,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../config/brand_config.dart';
 import '../models/customer_models.dart';
 import '../models/pos_models.dart';
 import '../services/customer_api.dart';
@@ -527,6 +528,8 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
             ),
           ),
         ),
+        const SizedBox(height: 14),
+        const SupportContactCard(),
         const SizedBox(height: 14),
         OutlinedButton.icon(
           style: OutlinedButton.styleFrom(

@@ -675,7 +675,7 @@ class OfflineSyncService extends ChangeNotifier {
       final p = line.product;
       final disc = line.discountPct.clamp(0.0, 100.0);
       final gst = store.gstEnabled ? p.gstRate : 0.0;
-      final gross = p.sellingPrice * line.qty;
+      final gross = line.effectivePrice * line.qty;
       final discounted = gross * (1 - disc / 100);
 
       var lineTax = 0.0;
@@ -702,7 +702,7 @@ class OfflineSyncService extends ChangeNotifier {
           packSize: p.packSize,
           qty: line.qty,
           mrp: p.mrp,
-          unitPrice: p.sellingPrice,
+          unitPrice: line.effectivePrice,
           discountPct: disc,
           gstRate: gst,
           taxAmount: double.parse(lineTax.toStringAsFixed(2)),

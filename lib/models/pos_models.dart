@@ -669,21 +669,30 @@ class CartLine {
     required this.product,
     required this.qty,
     this.discountPct = 0,
+    this.customPrice,
   });
 
   final PosProduct product;
   final double qty;
   final double discountPct;
+  final double? customPrice;
 
-  CartLine copyWith({double? qty, double? discountPct}) {
+  double get effectivePrice => customPrice ?? product.sellingPrice;
+
+  CartLine copyWith({
+    double? qty,
+    double? discountPct,
+    double? customPrice,
+  }) {
     return CartLine(
       product: product,
       qty: qty ?? this.qty,
       discountPct: discountPct ?? this.discountPct,
+      customPrice: customPrice ?? this.customPrice,
     );
   }
 
-  double get lineGross => product.sellingPrice * qty;
+  double get lineGross => effectivePrice * qty;
   double get lineNet => lineGross * (1 - (discountPct / 100));
 }
 
@@ -1589,33 +1598,53 @@ class StoreAlertsModel {
     final counts = json['counts'] is Map<String, dynamic>
         ? json['counts'] as Map<String, dynamic>
         : const <String, dynamic>{};
+    final unifiedExpiry = (json['expiryAlerts'] is List
+            ? json['expiryAlerts'] as List
+            : const [])
+        .whereType<Map<String, dynamic>>()
+        .map(ExpiryAlertItem.fromJson)
+        .toList();
+    final legacyExpired = (json['expired'] is List ? json['expired'] as List : const [])
+        .whereType<Map<String, dynamic>>()
+        .map(ExpiryAlertItem.fromJson)
+        .toList();
+    final legacySoon =
+        (json['expiringSoon'] is List ? json['expiringSoon'] as List : const [])
+            .whereType<Map<String, dynamic>>()
+            .map(ExpiryAlertItem.fromJson)
+            .toList();
+    final expiredList = unifiedExpiry.isNotEmpty
+        ? unifiedExpiry.where((e) => e.daysUntilExpiry < 0).toList()
+        : legacyExpired;
+    final soonList = unifiedExpiry.isNotEmpty
+        ? unifiedExpiry.where((e) => e.daysUntilExpiry >= 0).toList()
+        : legacySoon;
+    final reorderSrc = json['reorderAlerts'] is List
+        ? json['reorderAlerts'] as List
+        : (json['lowStockAndReorder'] is List
+            ? json['lowStockAndReorder'] as List
+            : const []);
+    final deadSrc = json['deadStockAlerts'] is List
+        ? json['deadStockAlerts'] as List
+        : (json['deadStock'] is List ? json['deadStock'] as List : const []);
+
     return StoreAlertsModel(
       expiredCount: toInt(counts['expired']),
-      expiringSoonCount: toInt(counts['expiringSoon']),
+      expiringSoonCount: toInt(counts['expiring25Days'] ?? counts['expiringSoon']),
       lowStockCount: toInt(counts['lowAndOutOfStock']),
       deadStockCount: toInt(counts['deadStock']),
       totalDeadStockValue: toDouble(counts['totalDeadStockValue']),
       totalReorderBudget: toDouble(counts['totalReorderBudget']),
-      expired: (json['expired'] is List ? json['expired'] as List : const [])
-          .whereType<Map<String, dynamic>>()
-          .map(ExpiryAlertItem.fromJson)
-          .toList(),
-      expiringSoon:
-          (json['expiringSoon'] is List ? json['expiringSoon'] as List : const [])
-              .whereType<Map<String, dynamic>>()
-              .map(ExpiryAlertItem.fromJson)
-              .toList(),
-      lowStockAndReorder: (json['lowStockAndReorder'] is List
-              ? json['lowStockAndReorder'] as List
-              : const [])
+      expired: expiredList,
+      expiringSoon: soonList,
+      lowStockAndReorder: reorderSrc
           .whereType<Map<String, dynamic>>()
           .map(ReorderAlertItem.fromJson)
           .toList(),
-      deadStock:
-          (json['deadStock'] is List ? json['deadStock'] as List : const [])
-              .whereType<Map<String, dynamic>>()
-              .map(DeadStockAlertItem.fromJson)
-              .toList(),
+      deadStock: deadSrc
+          .whereType<Map<String, dynamic>>()
+          .map(DeadStockAlertItem.fromJson)
+          .toList(),
     );
   }
 }

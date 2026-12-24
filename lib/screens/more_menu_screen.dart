@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../config/brand_config.dart';
 import '../models/pos_models.dart';
 import '../services/offline_sync_service.dart';
 import '../services/pos_api.dart';
@@ -334,6 +335,8 @@ class MoreMenuScreen extends StatelessWidget {
           },
         ),
 
+        const SizedBox(height: 8),
+        const SupportContactCard(),
         const SizedBox(height: 12),
 
         OutlinedButton.icon(
