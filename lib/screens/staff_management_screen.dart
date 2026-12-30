@@ -56,15 +56,20 @@ class _StaffManagementScreenState extends State<StaffManagementScreen> {
     final emailCtrl = TextEditingController();
     final passCtrl = TextEditingController();
     final labelCtrl = TextEditingController();
-    var role = 'CASHIER';
-    var assignScanner = true;
+    final preset = VerticalCategoryPreset.forStore(widget.session.store);
+    var role = preset.isHospitality ? 'WAITER' : 'CASHIER';
+    var assignScanner = !preset.isHospitality;
     var saving = false;
     String? err;
 
     PosFormSheet.show<void>(
       context,
-      title: 'Add Staff + Mobile Scanner',
-      subtitle: 'Create Cashier, Manager or Scanner Staff account',
+      title: preset.isHospitality
+          ? 'Add Cafe / Restaurant Staff'
+          : 'Add Staff + Mobile Scanner',
+      subtitle: preset.isHospitality
+          ? 'Add Waiter (Order Taker), Chef (Kitchen Cook), Cashier or Manager'
+          : 'Create Cashier, Manager or Scanner Staff account',
       icon: Icons.person_add_alt_1_rounded,
       bodyBuilder: (ctx, setSheetState) => Column(
         mainAxisSize: MainAxisSize.min,
@@ -91,24 +96,45 @@ class _StaffManagementScreenState extends State<StaffManagementScreen> {
             initialValue: role,
             isExpanded: true,
             decoration: const InputDecoration(labelText: 'Staff Role & Access'),
-            items: const [
+            items: [
+              if (preset.isHospitality) ...[
+                const DropdownMenuItem(
+                  value: 'WAITER',
+                  child: Text('Waiter / Captain (Table Booking + KOT Order)'),
+                ),
+                const DropdownMenuItem(
+                  value: 'CHEF',
+                  child: Text('Chef / Cook (Live Kitchen KDS Orders)'),
+                ),
+              ],
               DropdownMenuItem(
                 value: 'CASHIER',
-                child: Text('Cashier (Billing + Bills + Scan)'),
+                child: Text(
+                  preset.isHospitality
+                      ? 'Cashier (Tables + POS Bill + Payment)'
+                      : 'Cashier (Billing + Bills + Scan)',
+                ),
               ),
-              DropdownMenuItem(
-                value: 'SCANNER_STAFF',
-                child: Text('Scanner Staff (PC Scanner + Stock)'),
-              ),
-              DropdownMenuItem(
+              if (!preset.isHospitality)
+                const DropdownMenuItem(
+                  value: 'SCANNER_STAFF',
+                  child: Text('Scanner Staff (PC Scanner + Stock)'),
+                ),
+              const DropdownMenuItem(
                 value: 'MANAGER',
-                child: Text('Store Manager (All Features)'),
+                child: Text('Outlet Manager (All Panels & Reports)'),
               ),
             ],
             onChanged: (v) {
-              if (v != null) setSheetState(() => role = v);
+              if (v != null) {
+                setSheetState(() {
+                  role = v;
+                  if (v == 'WAITER' || v == 'CHEF') assignScanner = false;
+                });
+              }
             },
           ),
+          if (!preset.isHospitality) ...[
           const SizedBox(height: 8),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
@@ -132,6 +158,7 @@ class _StaffManagementScreenState extends State<StaffManagementScreen> {
                 hintText: 'e.g. Counter 2 / Floor Scanner',
               ),
             ),
+          ],
           ],
           if (err != null) ...[
             const SizedBox(height: 10),

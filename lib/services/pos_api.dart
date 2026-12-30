@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/pos_models.dart';
 import '../models/scanner_models.dart';
 import 'offline_sync_service.dart';
+import 'realtime_socket_service.dart';
 import 'scanner_api.dart';
 
 class PosApiException implements Exception {
@@ -23,6 +24,7 @@ class PosApi {
 
   final ScannerApi scannerApi = ScannerApi();
   final OfflineSyncService offlineSync = OfflineSyncService();
+  final RealtimeSocketService realtime = RealtimeSocketService();
 
   Future<UserSession?> loadSavedSession() async {
     final prefs = await SharedPreferences.getInstance();
@@ -34,6 +36,7 @@ class PosApi {
         final session = UserSession.fromJson(decoded);
         if (session.token.isEmpty || session.serverUrl.isEmpty) return null;
         await offlineSync.bindSession(session, () => _authHeaders(session));
+        realtime.bindSession(session, () => _authHeaders(session));
         return session;
       }
       return null;
@@ -49,12 +52,14 @@ class PosApi {
       await scannerApi.saveStation(session.linkedStation!);
     }
     await offlineSync.bindSession(session, () => _authHeaders(session));
+    realtime.bindSession(session, () => _authHeaders(session));
   }
 
   Future<void> clearSession() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_sessionKey);
     offlineSync.unbindSession();
+    realtime.unbindSession();
   }
 
   Map<String, String> _authHeaders(UserSession session) {
@@ -597,6 +602,42 @@ class PosApi {
     return (data['imageUrl'] ?? url.trim()).toString();
   }
 
+  Future<PosProduct> updateProduct(
+    UserSession session,
+    String productId,
+    Map<String, dynamic> payload,
+  ) async {
+    final uri = Uri.parse('${session.serverUrl}/api/pos/products/$productId');
+    final res = await http
+        .patch(
+          uri,
+          headers: _authHeaders(session),
+          body: jsonEncode(payload),
+        )
+        .timeout(const Duration(seconds: 12));
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      _throwError(res, 'Failed to update product');
+    }
+    final data = _decodeJson(res.body);
+    final updated = PosProduct.fromJson(data['product'] as Map<String, dynamic>);
+    offlineSync.upsertCachedProduct(updated);
+    return updated;
+  }
+
+  Future<void> deleteProduct(
+    UserSession session,
+    String productId,
+  ) async {
+    final uri = Uri.parse('${session.serverUrl}/api/pos/products/$productId');
+    final res = await http
+        .delete(uri, headers: _authHeaders(session))
+        .timeout(const Duration(seconds: 12));
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      _throwError(res, 'Failed to delete product');
+    }
+    offlineSync.removeCachedProduct(productId);
+  }
+
   Future<PosProduct> updateProductImage(
     UserSession session, {
     required String productId,
@@ -761,7 +802,9 @@ class PosApi {
         if (ql.isEmpty) return true;
         return inv.invoiceNo.toLowerCase().contains(ql) ||
             inv.customerName.toLowerCase().contains(ql) ||
-            (inv.customerPhone ?? '').toLowerCase().contains(ql);
+            (inv.customerPhone ?? '').toLowerCase().contains(ql) ||
+            (inv.tableName ?? '').toLowerCase().contains(ql) ||
+            (inv.kotNo ?? '').toLowerCase().contains(ql);
       }).toList();
     }
 
@@ -830,7 +873,12 @@ class PosApi {
         _throwError(res, 'Failed to load dashboard');
       }
       offlineSync.markNetworkState(true);
-      return DashboardSummary.fromJson(_decodeJson(res.body));
+      final parsed = DashboardSummary.fromJson(_decodeJson(res.body));
+      offlineSync.cacheServerSummary(
+        session.storeId ?? session.store?.id ?? session.userId,
+        parsed,
+      );
+      return parsed;
     } catch (e) {
       if (OfflineSyncService.isNetworkError(e)) {
         offlineSync.markNetworkState(false);
@@ -1513,8 +1561,18 @@ class PosApi {
   Future<GstReportModel> fetchGstReport(
     UserSession session, {
     int days = 30,
+    String? preset,
+    String? from,
+    String? to,
   }) async {
-    final uri = Uri.parse('${session.serverUrl}/api/pos/reports?days=$days');
+    final params = <String, String>{
+      'days': '$days',
+      if (preset != null && preset.isNotEmpty) 'preset': preset,
+      if (from != null && from.isNotEmpty) 'from': from,
+      if (to != null && to.isNotEmpty) 'to': to,
+    };
+    final uri = Uri.parse('${session.serverUrl}/api/pos/reports')
+        .replace(queryParameters: params);
     final res = await http
         .get(uri, headers: _authHeaders(session))
         .timeout(const Duration(seconds: 15));
@@ -1522,6 +1580,29 @@ class PosApi {
       _throwError(res, 'Failed to load GST & P&L report');
     }
     return GstReportModel.fromJson(_decodeJson(res.body));
+  }
+
+  Future<List<String>> addCustomCategory(
+    UserSession session,
+    String category,
+  ) async {
+    final uri = Uri.parse('${session.serverUrl}/api/pos/categories');
+    final res = await http
+        .post(
+          uri,
+          headers: _authHeaders(session),
+          body: jsonEncode({'category': category}),
+        )
+        .timeout(const Duration(seconds: 12));
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      _throwError(res, 'Failed to add custom category');
+    }
+    final data = _decodeJson(res.body);
+    return (data['customCategories'] is List
+            ? data['customCategories'] as List
+            : const [])
+        .map((e) => e.toString())
+        .toList();
   }
 
   Future<List<PosCustomer>> fetchParties(
@@ -1571,19 +1652,123 @@ class PosApi {
   // Petpooja Operations APIs: Tables, KOT/KDS, CRM/Coupons & Shift Close
   // =========================================================================
 
-  Future<List<DiningTableModel>> fetchTables(UserSession session) async {
-    final uri = Uri.parse('${session.serverUrl}/api/pos/tables');
-    final res = await http
-        .get(uri, headers: _authHeaders(session))
-        .timeout(const Duration(seconds: 12));
-    if (res.statusCode < 200 || res.statusCode >= 300) {
-      _throwError(res, 'Failed to load tables');
+  Future<({List<DiningTableModel> tables, List<TableBillModel> tableBills})>
+      fetchTablesOverview(UserSession session) async {
+    final tablesUri = Uri.parse('${session.serverUrl}/api/pos/tables');
+    final kotsUri = Uri.parse('${session.serverUrl}/api/pos/kots');
+
+    final responses = await Future.wait([
+      http.get(tablesUri, headers: _authHeaders(session)).timeout(const Duration(seconds: 12)),
+      http.get(kotsUri, headers: _authHeaders(session)).timeout(const Duration(seconds: 12)),
+    ]);
+
+    final tablesRes = responses[0];
+    if (tablesRes.statusCode < 200 || tablesRes.statusCode >= 300) {
+      _throwError(tablesRes, 'Failed to load tables');
     }
-    final data = _decodeJson(res.body);
-    return (data['tables'] is List ? data['tables'] as List : const [])
+    final data = _decodeJson(tablesRes.body);
+    final rawTables = (data['tables'] is List ? data['tables'] as List : const [])
         .whereType<Map<String, dynamic>>()
         .map(DiningTableModel.fromJson)
         .toList();
+
+    List<TableBillModel> tableBills =
+        (data['tableBills'] is List ? data['tableBills'] as List : const [])
+            .whereType<Map<String, dynamic>>()
+            .map(TableBillModel.fromJson)
+            .toList();
+
+    // Fallback for older servers that don't yet return tableBills on /api/pos/tables
+    if (tableBills.isEmpty && data['tableBills'] == null) {
+      try {
+        final invs = await fetchInvoices(session);
+        tableBills = invs
+            .where((inv) =>
+                inv.status != 'CANCELLED' &&
+                ((inv.tableName ?? '').isNotEmpty || (inv.kotNo ?? '').isNotEmpty))
+            .take(50)
+            .map((inv) => TableBillModel(
+                  id: inv.id,
+                  invoiceNo: inv.invoiceNo,
+                  customerName: inv.customerName,
+                  customerPhone: inv.customerPhone,
+                  tableName: inv.tableName,
+                  kotNo: inv.kotNo,
+                  grandTotal: inv.grandTotal,
+                  paymentMode: inv.paymentMode,
+                  createdAt: inv.createdAt,
+                  itemSummary: inv.items
+                      .map((it) => '${formatQtyClean(it.qty)}× ${it.productName}')
+                      .join(', '),
+                ))
+            .toList();
+      } catch (_) {
+        // Keep empty if offline/unavailable
+      }
+    }
+
+    final paidKotNos = <String>{
+      for (final b in tableBills)
+        if ((b.kotNo ?? '').trim().isNotEmpty) b.kotNo!.trim().toLowerCase(),
+    };
+
+    final kotsRes = responses[1];
+    final openKotsFromEndpoint = <KitchenOrderModel>[];
+    if (kotsRes.statusCode >= 200 && kotsRes.statusCode < 300) {
+      final kd = _decodeJson(kotsRes.body);
+      final rawOrders = (kd['orders'] is List ? kd['orders'] as List : const [])
+          .whereType<Map<String, dynamic>>()
+          .map(KitchenOrderModel.fromJson);
+      for (final k in rawOrders) {
+        final isUnbilled = k.invoiceId == null || k.invoiceId!.trim().isEmpty;
+        final notPaidByNo = !paidKotNos.contains(k.kotNo.trim().toLowerCase());
+        if (k.status != 'CANCELLED' && isUnbilled && notPaidByNo) {
+          openKotsFromEndpoint.add(k);
+        }
+      }
+    }
+
+    // Merge all unbilled KOTs per table so multi-guest same-table orders never disappear
+    final mergedTables = rawTables.map((t) {
+      final byId = <String, KitchenOrderModel>{};
+      for (final k in t.runningOrders) {
+        final isUnbilled = k.invoiceId == null || k.invoiceId!.trim().isEmpty;
+        if (k.status != 'CANCELLED' && isUnbilled && !paidKotNos.contains(k.kotNo.trim().toLowerCase())) {
+          byId[k.id] = k;
+        }
+      }
+      final tLower = t.tableName.trim().toLowerCase();
+      for (final k in openKotsFromEndpoint) {
+        final matchesTable =
+            (k.tableId != null && k.tableId == t.id) ||
+            (k.tableName != null && k.tableName!.trim().toLowerCase() == tLower) ||
+            (t.currentKotId != null && t.currentKotId == k.id);
+        if (matchesTable) {
+          byId[k.id] = k;
+        }
+      }
+      final mergedList = byId.values.toList()
+        ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
+
+      return DiningTableModel(
+        id: t.id,
+        areaName: t.areaName,
+        tableName: t.tableName,
+        capacity: t.capacity,
+        status: mergedList.isNotEmpty ? 'OCCUPIED' : 'VACANT',
+        guestCount: t.guestCount,
+        currentKotId: mergedList.isNotEmpty ? mergedList.first.id : null,
+        activeKot: mergedList.isNotEmpty ? mergedList.first : null,
+        activeKots: mergedList,
+      );
+    }).toList();
+
+    return (tables: mergedTables, tableBills: tableBills);
+  }
+
+  Future<List<DiningTableModel>> fetchTables(UserSession session) async {
+    final res = await fetchTablesOverview(session);
+    return res.tables;
   }
 
   Future<void> createTable(
@@ -1614,6 +1799,7 @@ class PosApi {
     UserSession session, {
     required String fromTableId,
     required String toTableId,
+    String? kotId,
   }) async {
     final uri = Uri.parse('${session.serverUrl}/api/pos/tables');
     final res = await http
@@ -1621,15 +1807,39 @@ class PosApi {
           uri,
           headers: _authHeaders(session),
           body: jsonEncode({
-            'action': 'TRANSFER',
+            'action': 'TRANSFER_TABLE',
             'fromTableId': fromTableId,
             'toTableId': toTableId,
+            if (kotId != null && kotId.isNotEmpty) 'kotId': kotId,
           }),
         )
         .timeout(const Duration(seconds: 12));
     if (res.statusCode < 200 || res.statusCode >= 300) {
       _throwError(res, 'Failed to transfer table');
     }
+  }
+
+  Future<KitchenOrderModel> appendKotItems(
+    UserSession session, {
+    required String kotId,
+    required List<Map<String, dynamic>> appendItems,
+  }) async {
+    final uri = Uri.parse('${session.serverUrl}/api/pos/kots');
+    final res = await http
+        .patch(
+          uri,
+          headers: _authHeaders(session),
+          body: jsonEncode({
+            'id': kotId,
+            'appendItems': appendItems,
+          }),
+        )
+        .timeout(const Duration(seconds: 12));
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      _throwError(res, 'Failed to add items to seat KOT');
+    }
+    final data = _decodeJson(res.body);
+    return KitchenOrderModel.fromJson(data['order'] as Map<String, dynamic>);
   }
 
   Future<List<KitchenOrderModel>> fetchKots(
@@ -1675,6 +1885,117 @@ class PosApi {
     return KitchenOrderModel.fromJson(
       (data['order'] ?? data['kot']) as Map<String, dynamic>,
     );
+  }
+
+  Future<
+    ({
+      String storeName,
+      String fixedMenuUrl,
+      List<String> todayMenuIds,
+      String todayMenuMode,
+      String todayMenuNote,
+      List<PosProduct> products,
+    })
+  > fetchTodayMenu(UserSession session) async {
+    final uri = Uri.parse('${session.serverUrl}/api/pos/today-menu');
+    final res = await http
+        .get(uri, headers: _authHeaders(session))
+        .timeout(const Duration(seconds: 12));
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      _throwError(res, "Failed to load Today's Menu");
+    }
+    final data = _decodeJson(res.body);
+    final storeMap = data['store'] is Map<String, dynamic>
+        ? data['store'] as Map<String, dynamic>
+        : const <String, dynamic>{};
+    return (
+      storeName: (storeMap['name'] ?? session.store?.name ?? 'Restaurant').toString(),
+      fixedMenuUrl: (data['fixedMenuUrl'] ?? '').toString(),
+      todayMenuIds: (data['todayMenuIds'] is List
+              ? data['todayMenuIds'] as List
+              : const [])
+          .map((e) => e.toString())
+          .toList(),
+      todayMenuMode: (data['todayMenuMode'] ?? 'SELECTED').toString(),
+      todayMenuNote: (data['todayMenuNote'] ?? '').toString(),
+      products: (data['products'] is List ? data['products'] as List : const [])
+          .whereType<Map<String, dynamic>>()
+          .map(PosProduct.fromJson)
+          .toList(),
+    );
+  }
+
+  Future<void> saveTodayMenu(
+    UserSession session, {
+    required List<String> todayMenuIds,
+    required String todayMenuMode,
+    required String todayMenuNote,
+  }) async {
+    final uri = Uri.parse('${session.serverUrl}/api/pos/today-menu');
+    final res = await http
+        .post(
+          uri,
+          headers: _authHeaders(session),
+          body: jsonEncode({
+            'todayMenuIds': todayMenuIds,
+            'todayMenuMode': todayMenuMode,
+            'todayMenuNote': todayMenuNote,
+          }),
+        )
+        .timeout(const Duration(seconds: 12));
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      _throwError(res, "Failed to save Today's Menu");
+    }
+  }
+
+  Future<void> updateTable(
+    UserSession session, {
+    required String tableId,
+    required String tableName,
+    required String areaName,
+    required int capacity,
+  }) async {
+    final uri = Uri.parse('${session.serverUrl}/api/pos/tables');
+    final res = await http
+        .post(
+          uri,
+          headers: _authHeaders(session),
+          body: jsonEncode({
+            'action': 'UPDATE_TABLE',
+            'tableId': tableId,
+            'tableName': tableName,
+            'areaName': areaName,
+            'capacity': capacity,
+          }),
+        )
+        .timeout(const Duration(seconds: 12));
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      _throwError(res, 'Failed to update table');
+    }
+  }
+
+  Future<void> deleteTable(UserSession session, String tableId) async {
+    final uri = Uri.parse(
+      '${session.serverUrl}/api/pos/tables?id=${Uri.encodeQueryComponent(tableId)}',
+    );
+    final res = await http
+        .delete(uri, headers: _authHeaders(session))
+        .timeout(const Duration(seconds: 12));
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      _throwError(res, 'Failed to delete table');
+    }
+  }
+
+  Future<void> deleteKot(UserSession session, String kotId) async {
+    final uri = Uri.parse(
+      '${session.serverUrl}/api/pos/kots?id=${Uri.encodeQueryComponent(kotId)}',
+    );
+    final res = await http
+        .delete(uri, headers: _authHeaders(session))
+        .timeout(const Duration(seconds: 12));
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      _throwError(res, 'Failed to delete order');
+    }
   }
 
   Future<KitchenOrderModel> updateKotStatus(
@@ -1917,6 +2238,143 @@ class PosApi {
         .timeout(const Duration(seconds: 12));
     if (res.statusCode < 200 || res.statusCode >= 300) {
       _throwError(res, 'Failed to delete reminder');
+    }
+  }
+
+  Future<Map<String, dynamic>> fetchMessagingConfig(UserSession session) async {
+    final uri = Uri.parse('${session.serverUrl}/api/pos/messaging-config');
+    final res = await http
+        .get(uri, headers: _authHeaders(session))
+        .timeout(const Duration(seconds: 12));
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      _throwError(res, 'Failed to load messaging config');
+    }
+    final data = _decodeJson(res.body);
+    return Map<String, dynamic>.from(
+      (data['config'] is Map ? data['config'] as Map : {}),
+    );
+  }
+
+  Future<Map<String, dynamic>> saveMessagingConfig(
+    UserSession session,
+    Map<String, dynamic> payload,
+  ) async {
+    final uri = Uri.parse('${session.serverUrl}/api/pos/messaging-config');
+    final res = await http
+        .patch(
+          uri,
+          headers: _authHeaders(session),
+          body: jsonEncode(payload),
+        )
+        .timeout(const Duration(seconds: 12));
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      _throwError(res, 'Failed to save messaging config');
+    }
+    final data = _decodeJson(res.body);
+    return Map<String, dynamic>.from(
+      (data['config'] is Map ? data['config'] as Map : {}),
+    );
+  }
+
+  Future<Map<String, dynamic>> sendTestMessage(
+    UserSession session, {
+    required String channel,
+    required String phone,
+  }) async {
+    final uri = Uri.parse('${session.serverUrl}/api/pos/messages/send');
+    final res = await http
+        .post(
+          uri,
+          headers: _authHeaders(session),
+          body: jsonEncode({
+            'channel': channel,
+            'purpose': 'TEST',
+            'phone': phone.trim(),
+          }),
+        )
+        .timeout(const Duration(seconds: 15));
+    final data = _decodeJson(res.body);
+    if (res.statusCode < 200 || res.statusCode >= 300 || data['ok'] != true) {
+      throw PosApiException(
+        (data['error'] ?? 'Failed to send $channel test').toString(),
+        statusCode: res.statusCode,
+      );
+    }
+    return data;
+  }
+
+  Future<List<Map<String, dynamic>>> fetchMessageLogs(UserSession session) async {
+    final uri = Uri.parse('${session.serverUrl}/api/pos/messages');
+    final res = await http
+        .get(uri, headers: _authHeaders(session))
+        .timeout(const Duration(seconds: 12));
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      _throwError(res, 'Failed to load message logs');
+    }
+    final data = _decodeJson(res.body);
+    final raw = data['logs'] as List? ?? [];
+    return raw
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+  }
+
+  Future<({List<Map<String, dynamic>> recipes, List<Map<String, dynamic>> products})>
+      fetchRecipes(UserSession session) async {
+    final uri = Uri.parse('${session.serverUrl}/api/pos/recipes');
+    final res = await http
+        .get(uri, headers: _authHeaders(session))
+        .timeout(const Duration(seconds: 12));
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      _throwError(res, 'Failed to load recipes');
+    }
+    final data = _decodeJson(res.body);
+    return (
+      recipes: (data['recipes'] as List? ?? [])
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList(),
+      products: (data['products'] as List? ?? [])
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList(),
+    );
+  }
+
+  Future<void> saveRecipe(
+    UserSession session, {
+    required String finishedProductId,
+    required String rawProductId,
+    required double rawQtyPerUnit,
+    required String unit,
+  }) async {
+    final uri = Uri.parse('${session.serverUrl}/api/pos/recipes');
+    final res = await http
+        .post(
+          uri,
+          headers: _authHeaders(session),
+          body: jsonEncode({
+            'finishedProductId': finishedProductId,
+            'rawProductId': rawProductId,
+            'rawQtyPerUnit': rawQtyPerUnit,
+            'unit': unit,
+          }),
+        )
+        .timeout(const Duration(seconds: 12));
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      _throwError(res, 'Failed to save recipe');
+    }
+  }
+
+  Future<void> deleteRecipe(UserSession session, String id) async {
+    final uri = Uri.parse(
+      '${session.serverUrl}/api/pos/recipes?id=${Uri.encodeQueryComponent(id)}',
+    );
+    final res = await http
+        .delete(uri, headers: _authHeaders(session))
+        .timeout(const Duration(seconds: 12));
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      _throwError(res, 'Failed to delete recipe');
     }
   }
 }

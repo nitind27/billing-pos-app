@@ -1,5 +1,8 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:qr_flutter/qr_flutter.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/pos_models.dart';
 import '../services/receipt_printer.dart';
@@ -38,11 +41,27 @@ class ReceiptSheet extends StatefulWidget {
 class _ReceiptSheetState extends State<ReceiptSheet> {
   final _phoneController = TextEditingController();
   bool _printing = false;
+  bool _is58mm = true;
 
   @override
   void initState() {
     super.initState();
     _phoneController.text = widget.invoice.customerPhone ?? '';
+    _loadPrinterPref();
+  }
+
+  Future<void> _loadPrinterPref() async {
+    final prefs = await SharedPreferences.getInstance();
+    final saved = prefs.getBool('pos_roll_58mm');
+    if (mounted && saved != null) {
+      setState(() => _is58mm = saved);
+    }
+  }
+
+  Future<void> _togglePaperSize(bool roll58) async {
+    setState(() => _is58mm = roll58);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('pos_roll_58mm', roll58);
   }
 
   @override
@@ -57,6 +76,7 @@ class _ReceiptSheetState extends State<ReceiptSheet> {
       await ReceiptPrinter.printThermalPdf(
         widget.invoice,
         widget.fallbackStore,
+        is58mm: _is58mm,
       );
     } catch (_) {
       if (mounted) {
@@ -75,6 +95,7 @@ class _ReceiptSheetState extends State<ReceiptSheet> {
       await ReceiptPrinter.shareThermalPdf(
         widget.invoice,
         widget.fallbackStore,
+        is58mm: _is58mm,
       );
     } finally {
       if (mounted) setState(() => _printing = false);
@@ -99,6 +120,9 @@ class _ReceiptSheetState extends State<ReceiptSheet> {
     final inv = widget.invoice;
     final store = inv.store ?? widget.fallbackStore;
     final storeName = store?.name ?? 'BillBadshah Store';
+    final resolvedLogoUrl = ReceiptPrinter.resolveLogoUrl(store?.logoUrl);
+    final isGrocery = ReceiptPrinter.isGroceryStore(store);
+    final savings = ReceiptPrinter.computeInvoiceSavings(inv);
     final upiId = (store?.upiId ?? '').trim();
     final upiUri = upiId.isNotEmpty
         ? buildUpiLink(
@@ -148,7 +172,7 @@ class _ReceiptSheetState extends State<ReceiptSheet> {
                             ),
                           ),
                           Text(
-                            '80mm Thermal Receipt • ${inv.paymentMode}',
+                            '${_is58mm ? "58mm" : "80mm"} Thermal Receipt • ${inv.paymentMode}',
                             style: const TextStyle(
                               color: Colors.white60,
                               fontSize: 11,
@@ -189,6 +213,32 @@ class _ReceiptSheetState extends State<ReceiptSheet> {
                         ),
                         child: Column(
                           children: [
+                            if (resolvedLogoUrl != null) ...[
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 6),
+                                child: ColorFiltered(
+                                  colorFilter: const ColorFilter.matrix(<double>[
+                                    0.598, 1.174, 0.228, 0, -110,
+                                    0.598, 1.174, 0.228, 0, -110,
+                                    0.598, 1.174, 0.228, 0, -110,
+                                    0, 0, 0, 1, 0,
+                                  ]),
+                                  child: resolvedLogoUrl.startsWith('data:image/') &&
+                                          resolvedLogoUrl.contains(';base64,')
+                                      ? Image.memory(
+                                          base64Decode(resolvedLogoUrl.split(';base64,').last),
+                                          height: 46,
+                                          fit: BoxFit.contain,
+                                        )
+                                      : Image.network(
+                                          resolvedLogoUrl,
+                                          height: 46,
+                                          fit: BoxFit.contain,
+                                          errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                                        ),
+                                ),
+                              ),
+                            ],
                             Text(
                               storeName.toUpperCase(),
                               textAlign: TextAlign.center,
@@ -222,19 +272,31 @@ class _ReceiptSheetState extends State<ReceiptSheet> {
                             if (store?.gstin != null &&
                                 store!.gstin!.trim().isNotEmpty)
                               Text(
-                                'GSTIN: ${store.gstin}',
+                                '${isGrocery ? "GST NO. :" : "GSTIN:"} ${store.gstin}',
                                 style: const TextStyle(
                                   fontFamily: 'monospace',
                                   fontSize: 11,
                                   fontWeight: FontWeight.bold,
                                 ),
                               ),
+                            if (isGrocery) ...[
+                              const SizedBox(height: 4),
+                              Text(
+                                inv.docType == 'ESTIMATE' ? 'ESTIMATE / QUOTATION' : 'TAX INVOICE',
+                                style: const TextStyle(
+                                  fontFamily: 'monospace',
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w900,
+                                  letterSpacing: 1,
+                                ),
+                              ),
+                            ],
                             const Divider(height: 18),
                             Row(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
                                 Text(
-                                  'Bill: ${inv.invoiceNo}',
+                                  'Bill No: ${inv.invoiceNo}',
                                   style: const TextStyle(
                                     fontFamily: 'monospace',
                                     fontSize: 11,
@@ -261,79 +323,390 @@ class _ReceiptSheetState extends State<ReceiptSheet> {
                               ),
                             ),
                             const Divider(height: 16),
-                            ...inv.items.map(
-                              (item) => Padding(
-                                padding: const EdgeInsets.symmetric(vertical: 3),
-                                child: Row(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Expanded(
-                                      flex: 5,
-                                      child: Text(
-                                        '${item.productName}\n  ${formatQtyClean(item.qty)} ${item.unit} × ${formatInr(item.unitPrice)}',
-                                        style: const TextStyle(
-                                          fontFamily: 'monospace',
-                                          fontSize: 11,
-                                        ),
+                            if (isGrocery) ...[
+                              const Row(
+                                children: [
+                                  Expanded(
+                                    flex: 4,
+                                    child: Text(
+                                      'Particulars',
+                                      style: TextStyle(
+                                        fontFamily: 'monospace',
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.w800,
                                       ),
                                     ),
-                                    Expanded(
-                                      flex: 2,
-                                      child: Text(
-                                        formatInr(item.lineTotal),
-                                        textAlign: TextAlign.right,
+                                  ),
+                                  Expanded(
+                                    flex: 2,
+                                    child: Text(
+                                      'Qty',
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        fontFamily: 'monospace',
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                  ),
+                                  Expanded(
+                                    flex: 2,
+                                    child: Text(
+                                      'MRP',
+                                      textAlign: TextAlign.right,
+                                      style: TextStyle(
+                                        fontFamily: 'monospace',
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                  ),
+                                  Expanded(
+                                    flex: 2,
+                                    child: Text(
+                                      'Rate',
+                                      textAlign: TextAlign.right,
+                                      style: TextStyle(
+                                        fontFamily: 'monospace',
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                  ),
+                                  Expanded(
+                                    flex: 2,
+                                    child: Text(
+                                      'Amt',
+                                      textAlign: TextAlign.right,
+                                      style: TextStyle(
+                                        fontFamily: 'monospace',
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const Divider(height: 10),
+                              ...inv.items.map((item) {
+                                final itSav = ReceiptPrinter.computeItemSaving(
+                                  item,
+                                  inv.subtotal,
+                                  inv.discountAmount,
+                                );
+                                return Padding(
+                                  padding: const EdgeInsets.symmetric(vertical: 3),
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        item.productName.toUpperCase(),
                                         style: const TextStyle(
                                           fontFamily: 'monospace',
-                                          fontSize: 11,
+                                          fontSize: 10.5,
                                           fontWeight: FontWeight.w700,
                                         ),
                                       ),
+                                      Row(
+                                        children: [
+                                          const Expanded(flex: 4, child: SizedBox()),
+                                          Expanded(
+                                            flex: 2,
+                                            child: Text(
+                                              formatQtyClean(item.qty),
+                                              textAlign: TextAlign.center,
+                                              style: const TextStyle(
+                                                fontFamily: 'monospace',
+                                                fontSize: 10.5,
+                                              ),
+                                            ),
+                                          ),
+                                          Expanded(
+                                            flex: 2,
+                                            child: Text(
+                                              itSav.effectiveMrp.toStringAsFixed(1),
+                                              textAlign: TextAlign.right,
+                                              style: const TextStyle(
+                                                fontFamily: 'monospace',
+                                                fontSize: 10,
+                                                color: PosTheme.slate,
+                                              ),
+                                            ),
+                                          ),
+                                          Expanded(
+                                            flex: 2,
+                                            child: Text(
+                                              item.unitPrice.toStringAsFixed(2),
+                                              textAlign: TextAlign.right,
+                                              style: const TextStyle(
+                                                fontFamily: 'monospace',
+                                                fontSize: 10.5,
+                                              ),
+                                            ),
+                                          ),
+                                          Expanded(
+                                            flex: 2,
+                                            child: Text(
+                                              item.lineTotal.toStringAsFixed(2),
+                                              textAlign: TextAlign.right,
+                                              style: const TextStyle(
+                                                fontFamily: 'monospace',
+                                                fontSize: 10.5,
+                                                fontWeight: FontWeight.w800,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      if (itSav.totalSaved > 0.01)
+                                        Text(
+                                          'Saved: Rs.${itSav.totalSaved.toStringAsFixed(2)}',
+                                          style: const TextStyle(
+                                            fontFamily: 'monospace',
+                                            fontSize: 9.5,
+                                            fontWeight: FontWeight.w800,
+                                            color: Color(0xFF047857),
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                );
+                              }),
+                              const Divider(height: 14),
+                              Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Expanded(
+                                    flex: 5,
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        const Text(
+                                          'Tot Items/Qty',
+                                          style: TextStyle(fontFamily: 'monospace', fontSize: 10),
+                                        ),
+                                        Text(
+                                          '${inv.items.length} / ${inv.items.fold<double>(0.0, (s, i) => s + i.qty).toStringAsFixed(3)}',
+                                          style: const TextStyle(
+                                            fontFamily: 'monospace',
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w800,
+                                          ),
+                                        ),
+                                      ],
                                     ),
-                                  ],
-                                ),
+                                  ),
+                                  Expanded(
+                                    flex: 7,
+                                    child: Column(
+                                      children: [
+                                        _ReceiptRow('Amount In MRP :', savings.mrpTotal.toStringAsFixed(2)),
+                                        if (inv.discountAmount > 0)
+                                          _ReceiptRow('Discount :', '-${inv.discountAmount.toStringAsFixed(2)}'),
+                                        _ReceiptRow('Other Chrg. :', inv.roundOff.toStringAsFixed(2)),
+                                        const Divider(height: 8),
+                                        Row(
+                                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                          children: [
+                                            const Text(
+                                              'Net Amt :',
+                                              style: TextStyle(
+                                                fontFamily: 'monospace',
+                                                fontSize: 13.5,
+                                                fontWeight: FontWeight.w900,
+                                              ),
+                                            ),
+                                            Text(
+                                              inv.grandTotal.toStringAsFixed(2),
+                                              style: const TextStyle(
+                                                fontFamily: 'monospace',
+                                                fontSize: 13.5,
+                                                fontWeight: FontWeight.w900,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
                               ),
-                            ),
-                            const Divider(height: 16),
-                            _ReceiptRow('Subtotal', formatInr(inv.subtotal)),
-                            if (inv.discountAmount > 0)
-                              _ReceiptRow(
-                                'Discount',
-                                '-${formatInr(inv.discountAmount)}',
-                              ),
-                            if (inv.taxAmount > 0)
-                              _ReceiptRow('GST Tax', formatInr(inv.taxAmount)),
-                            const Divider(height: 14),
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                const Text(
-                                  'GRAND TOTAL',
+                              const Divider(height: 14),
+                              const Align(
+                                alignment: Alignment.centerLeft,
+                                child: Text(
+                                  'Payment Details :',
                                   style: TextStyle(
                                     fontFamily: 'monospace',
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.w900,
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w800,
                                   ),
                                 ),
-                                Text(
-                                  formatInr(inv.grandTotal),
-                                  style: const TextStyle(
-                                    fontFamily: 'monospace',
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.w900,
+                              ),
+                              _ReceiptRow('Cash: ${inv.cashPaid.toStringAsFixed(2)}', 'UPI: ${inv.upiPaid.toStringAsFixed(2)}'),
+                              _ReceiptRow('Bill Amt: ${inv.grandTotal.toStringAsFixed(2)}', 'Card: ${inv.cardPaid.toStringAsFixed(2)}'),
+                              if (inv.dueAmount > 0)
+                                _ReceiptRow('Balance Due', formatInr(inv.dueAmount)),
+                              if (savings.totalSaved > 0.01) ...[
+                                const Divider(height: 14),
+                                Container(
+                                  width: double.infinity,
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFECFDF5),
+                                    borderRadius: BorderRadius.circular(6),
+                                    border: Border.all(color: const Color(0xFF6EE7B7)),
+                                  ),
+                                  child: Column(
+                                    children: [
+                                      Text(
+                                        'YOU HAVE SAVED Rs. ${savings.totalSaved.toStringAsFixed(2)}',
+                                        textAlign: TextAlign.center,
+                                        style: const TextStyle(
+                                          fontFamily: 'monospace',
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w900,
+                                          color: Color(0xFF065F46),
+                                        ),
+                                      ),
+                                      Text(
+                                        savings.mrpSavings > 0.01 && savings.discountSavings > 0.01
+                                            ? '(MRP Off Rs.${savings.mrpSavings.toStringAsFixed(2)} + Disc Rs.${savings.discountSavings.toStringAsFixed(2)})'
+                                            : '(Aapki Kul Bachat)',
+                                        textAlign: TextAlign.center,
+                                        style: const TextStyle(
+                                          fontFamily: 'monospace',
+                                          fontSize: 9.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: Color(0xFF047857),
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ),
                               ],
-                            ),
-                            const SizedBox(height: 4),
-                            _ReceiptRow(
-                              'Paid (${inv.paymentMode})',
-                              formatInr(inv.paidAmount),
-                            ),
-                            if (inv.dueAmount > 0)
-                              _ReceiptRow(
-                                'Balance Due',
-                                formatInr(inv.dueAmount),
+                              ...(() {
+                                final gst = ReceiptPrinter.computeGroceryGstBreakup(inv);
+                                if (gst.rows.isEmpty || inv.taxAmount <= 0) return <Widget>[];
+                                return <Widget>[
+                                  const Divider(height: 14),
+                                  Text(
+                                    '==== GST BREAKUP (${store?.taxInclusive == true ? "INCLUSIVE" : "EXCLUSIVE"}) ====',
+                                    textAlign: TextAlign.center,
+                                    style: const TextStyle(
+                                      fontFamily: 'monospace',
+                                      fontSize: 9.5,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  const Row(
+                                    children: [
+                                      Expanded(flex: 2, child: Text('GST%', style: TextStyle(fontFamily: 'monospace', fontSize: 9.5, fontWeight: FontWeight.w800))),
+                                      Expanded(flex: 3, child: Text('Taxable', textAlign: TextAlign.right, style: TextStyle(fontFamily: 'monospace', fontSize: 9.5, fontWeight: FontWeight.w800))),
+                                      Expanded(flex: 2, child: Text('CGST', textAlign: TextAlign.right, style: TextStyle(fontFamily: 'monospace', fontSize: 9.5, fontWeight: FontWeight.w800))),
+                                      Expanded(flex: 2, child: Text('SGST', textAlign: TextAlign.right, style: TextStyle(fontFamily: 'monospace', fontSize: 9.5, fontWeight: FontWeight.w800))),
+                                      Expanded(flex: 3, child: Text('NET', textAlign: TextAlign.right, style: TextStyle(fontFamily: 'monospace', fontSize: 9.5, fontWeight: FontWeight.w800))),
+                                    ],
+                                  ),
+                                  ...gst.rows.map(
+                                    (r) => Row(
+                                      children: [
+                                        Expanded(flex: 2, child: Text('${r.gstRate.toStringAsFixed(0)}%', style: const TextStyle(fontFamily: 'monospace', fontSize: 9.5))),
+                                        Expanded(flex: 3, child: Text(r.taxableValue.toStringAsFixed(2), textAlign: TextAlign.right, style: const TextStyle(fontFamily: 'monospace', fontSize: 9.5))),
+                                        Expanded(flex: 2, child: Text(r.cgst.toStringAsFixed(2), textAlign: TextAlign.right, style: const TextStyle(fontFamily: 'monospace', fontSize: 9.5))),
+                                        Expanded(flex: 2, child: Text(r.sgst.toStringAsFixed(2), textAlign: TextAlign.right, style: const TextStyle(fontFamily: 'monospace', fontSize: 9.5))),
+                                        Expanded(flex: 3, child: Text(r.netAmount.toStringAsFixed(2), textAlign: TextAlign.right, style: const TextStyle(fontFamily: 'monospace', fontSize: 9.5))),
+                                      ],
+                                    ),
+                                  ),
+                                  const Divider(height: 8),
+                                  Row(
+                                    children: [
+                                      const Expanded(flex: 2, child: Text('NET', style: TextStyle(fontFamily: 'monospace', fontSize: 9.5, fontWeight: FontWeight.w800))),
+                                      Expanded(flex: 3, child: Text(gst.totals.taxableValue.toStringAsFixed(2), textAlign: TextAlign.right, style: const TextStyle(fontFamily: 'monospace', fontSize: 9.5, fontWeight: FontWeight.w800))),
+                                      Expanded(flex: 2, child: Text(gst.totals.cgst.toStringAsFixed(2), textAlign: TextAlign.right, style: const TextStyle(fontFamily: 'monospace', fontSize: 9.5, fontWeight: FontWeight.w800))),
+                                      Expanded(flex: 2, child: Text(gst.totals.sgst.toStringAsFixed(2), textAlign: TextAlign.right, style: const TextStyle(fontFamily: 'monospace', fontSize: 9.5, fontWeight: FontWeight.w800))),
+                                      Expanded(flex: 3, child: Text(gst.totals.netAmount.toStringAsFixed(2), textAlign: TextAlign.right, style: const TextStyle(fontFamily: 'monospace', fontSize: 9.5, fontWeight: FontWeight.w800))),
+                                    ],
+                                  ),
+                                ];
+                              })(),
+                            ] else ...[
+                              ...inv.items.map((item) {
+                                return Padding(
+                                  padding: const EdgeInsets.symmetric(vertical: 3),
+                                  child: Row(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Expanded(
+                                        flex: 5,
+                                        child: Text(
+                                          '${item.productName}\n  ${formatQtyClean(item.qty)} ${item.unit} × ${formatInr(item.unitPrice)}',
+                                          style: const TextStyle(
+                                            fontFamily: 'monospace',
+                                            fontSize: 11,
+                                          ),
+                                        ),
+                                      ),
+                                      Expanded(
+                                        flex: 2,
+                                        child: Text(
+                                          formatInr(item.lineTotal),
+                                          textAlign: TextAlign.right,
+                                          style: const TextStyle(
+                                            fontFamily: 'monospace',
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                              }),
+                              const Divider(height: 16),
+                              _ReceiptRow('Subtotal', formatInr(inv.subtotal)),
+                              if (inv.discountAmount > 0)
+                                _ReceiptRow(
+                                  'Discount',
+                                  '-${formatInr(inv.discountAmount)}',
+                                ),
+                              if (inv.taxAmount > 0)
+                                _ReceiptRow('GST Tax', formatInr(inv.taxAmount)),
+                              const Divider(height: 14),
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                children: [
+                                  const Text(
+                                    'GRAND TOTAL',
+                                    style: TextStyle(
+                                      fontFamily: 'monospace',
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w900,
+                                    ),
+                                  ),
+                                  Text(
+                                    formatInr(inv.grandTotal),
+                                    style: const TextStyle(
+                                      fontFamily: 'monospace',
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w900,
+                                    ),
+                                  ),
+                                ],
                               ),
+                              const SizedBox(height: 4),
+                              _ReceiptRow(
+                                'Paid (${inv.paymentMode})',
+                                formatInr(inv.paidAmount),
+                              ),
+                              if (inv.dueAmount > 0)
+                                _ReceiptRow(
+                                  'Balance Due',
+                                  formatInr(inv.dueAmount),
+                                ),
+                            ],
                             if (upiUri.isNotEmpty) ...[
                               const SizedBox(height: 12),
                               QrImageView(
@@ -347,6 +720,30 @@ class _ReceiptSheetState extends State<ReceiptSheet> {
                                   fontFamily: 'monospace',
                                   fontSize: 10,
                                   color: PosTheme.slate,
+                                ),
+                              ),
+                            ],
+                            if (isGrocery) ...[
+                              const SizedBox(height: 10),
+                              const Text(
+                                '*** Thank You!! Visit Again!! ***',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  fontFamily: 'monospace',
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              Align(
+                                alignment: Alignment.centerLeft,
+                                child: Text(
+                                  'Terms & Condition :-\n${store?.footerNote?.trim().isNotEmpty == true ? store!.footerNote! : "Goods once purchased can be exchanged/returned along with original invoice as per store policy."}',
+                                  style: const TextStyle(
+                                    fontFamily: 'monospace',
+                                    fontSize: 9,
+                                    color: PosTheme.slate,
+                                  ),
                                 ),
                               ),
                             ],
@@ -425,13 +822,31 @@ class _ReceiptSheetState extends State<ReceiptSheet> {
                       ],
                     ),
                     const SizedBox(height: 8),
-                    SizedBox(
-                      width: double.infinity,
-                      child: OutlinedButton.icon(
-                        onPressed: _printing ? null : _sharePdf,
-                        icon: const Icon(Icons.picture_as_pdf_outlined, size: 18),
-                        label: const Text('Share 80mm PDF'),
-                      ),
+                    Row(
+                      children: [
+                        SegmentedButton<bool>(
+                          segments: const [
+                            ButtonSegment(
+                              value: true,
+                              label: Text('58mm', style: TextStyle(fontSize: 11)),
+                            ),
+                            ButtonSegment(
+                              value: false,
+                              label: Text('80mm', style: TextStyle(fontSize: 11)),
+                            ),
+                          ],
+                          selected: {_is58mm},
+                          onSelectionChanged: (s) => _togglePaperSize(s.first),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: _printing ? null : _sharePdf,
+                            icon: const Icon(Icons.picture_as_pdf_outlined, size: 18),
+                            label: Text('Share ${_is58mm ? "58mm" : "80mm"} PDF'),
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ),

@@ -6,19 +6,24 @@ import '../services/offline_sync_service.dart';
 import '../services/pos_api.dart';
 import '../theme/pos_theme.dart';
 import 'alerts_screen.dart';
+import 'bills_screen.dart';
 import 'crm_shift_screen.dart';
 import 'expenses_screen.dart';
 import 'kitchen_orders_screen.dart';
 import 'ledger_screen.dart';
+import 'live_orders_screen.dart';
 import 'profile_branding_screen.dart';
 import 'purchases_screen.dart';
+import 'recipes_screen.dart';
 import 'reminders_screen.dart';
 import 'reports_screen.dart';
 import 'return_exchange_screen.dart';
 import 'staff_management_screen.dart';
 import 'store_settings_screen.dart';
+import 'swiggy_zomato_screen.dart';
 import 'sync_center_screen.dart';
 import 'tables_kot_screen.dart';
+import 'today_menu_screen.dart';
 
 class MoreMenuScreen extends StatelessWidget {
   const MoreMenuScreen({
@@ -40,6 +45,7 @@ class MoreMenuScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final feat =
         session.store?.features ?? const CategoryFeaturesModel();
+    final isHosp = VerticalCategoryPreset.forStore(session.store).isHospitality;
     return ListView(
       padding: const EdgeInsets.all(14),
       children: [
@@ -100,6 +106,40 @@ class MoreMenuScreen extends StatelessWidget {
 
         const SizedBox(height: 16),
 
+        _MenuTile(
+          icon: Icons.receipt_long_rounded,
+          color: PosTheme.primary,
+          title: 'Today All Bills & Sold Items',
+          subtitle: 'Cash, UPI, Card, Thali & item-wise sold breakdown',
+          onTap: () => Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => BillsScreen(
+                posApi: posApi,
+                session: session,
+                initialDateRange: 'TODAY',
+                showAppBar: true,
+              ),
+            ),
+          ),
+        ),
+        if (feat.enableTablesKot || feat.enableKdsKitchen || feat.enableOnlineOrders)
+          _MenuTile(
+            icon: Icons.list_alt_rounded,
+            color: const Color(0xFFEA580C),
+            title: 'Live Incoming Orders List',
+            subtitle: 'Customer name, table number, channel & status filter',
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => LiveOrdersScreen(
+                  posApi: posApi,
+                  session: session,
+                ),
+              ),
+            ),
+          ),
+
         if (session.isManagerOrOwner) ...[
           _MenuTile(
             icon: Icons.account_circle_rounded,
@@ -117,9 +157,10 @@ class MoreMenuScreen extends StatelessWidget {
               ),
             ),
           ),
-          if (feat.hasExpiryBatch ||
-              (!feat.isServiceIndustry &&
-                  session.store?.businessCategoryCode != 'RESTAURANT_CAFE'))
+          if (!isHosp &&
+              (feat.hasExpiryBatch ||
+                  (!feat.isServiceIndustry &&
+                      session.store?.businessCategoryCode != 'RESTAURANT_CAFE')))
             _MenuTile(
               icon: Icons.notifications_active_rounded,
               color: PosTheme.danger,
@@ -185,8 +226,10 @@ class MoreMenuScreen extends StatelessWidget {
           _MenuTile(
             icon: Icons.groups_rounded,
             color: PosTheme.emerald,
-            title: 'Staff & Mobile Scanners',
-            subtitle: 'Add Managers, Cashiers, Scanner Staff & Pair QR codes',
+            title: isHosp ? 'Cafe Staff (Waiter / Chef / Cashier)' : 'Staff & Mobile Scanners',
+            subtitle: isHosp
+                ? 'Add Waiters (Order Takers), Chefs (Kitchen), Cashiers & Managers'
+                : 'Add Managers, Cashiers, Scanner Staff & Pair QR codes',
             onTap: () => Navigator.push(
               context,
               MaterialPageRoute(
@@ -200,8 +243,8 @@ class MoreMenuScreen extends StatelessWidget {
           _MenuTile(
             icon: Icons.storefront_rounded,
             color: PosTheme.primary,
-            title: 'Store Settings & Personal UPI ID',
-            subtitle: 'Update Store name, GSTIN, UPI QR ID & tax rules',
+            title: 'Store Settings, UPI & WhatsApp/SMS API',
+            subtitle: 'GSTIN, UPI ID, Meta WhatsApp Cloud / SMS gateway & sent logs',
             onTap: () => Navigator.push(
               context,
               MaterialPageRoute(
@@ -215,30 +258,75 @@ class MoreMenuScreen extends StatelessWidget {
           ),
         ],
 
-        if (session.canBill || session.canViewBills) ...[
+        if (session.isManagerOrOwner && (isHosp || feat.enableOnlineOrders))
+          _MenuTile(
+            icon: Icons.delivery_dining_rounded,
+            color: const Color(0xFFEA580C),
+            title: 'Swiggy, Zomato & Online Connect',
+            subtitle: 'Link Outlet IDs, Webhook URL, auto-KOT & live delivery orders',
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => SwiggyZomatoScreen(
+                  posApi: posApi,
+                  session: session,
+                  onStoreUpdated: onStoreUpdated,
+                ),
+              ),
+            ),
+          ),
+        if (session.isManagerOrOwner && feat.enableRecipes)
+          _MenuTile(
+            icon: Icons.science_rounded,
+            color: const Color(0xFF0D9488),
+            title: 'Recipes & Raw Material Costing',
+            subtitle: 'Dish BOM mapping, ingredient auto-deduction & food margin',
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => RecipesScreen(posApi: posApi, session: session),
+              ),
+            ),
+          ),
+        if (session.isManagerOrOwner && session.canViewKitchen && (feat.enableKdsKitchen || feat.enableOnlineOrders))
+          _MenuTile(
+            icon: Icons.soup_kitchen_rounded,
+            color: const Color(0xFFE11D48),
+            title: 'KDS Kitchen & Online Orders',
+            subtitle: 'Live Chef KDS + Swiggy, Zomato & WhatsApp orders',
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => KitchenOrdersScreen(posApi: posApi, session: session),
+              ),
+            ),
+          ),
+        if (session.isManagerOrOwner) ...[
+          if (isHosp)
+            _MenuTile(
+              icon: Icons.qr_code_2_rounded,
+              color: const Color(0xFF059669),
+              title: "Today's Special Menu & Fixed QR",
+              subtitle: 'Print fixed table QR once · Customer scan kare toh roz naya menu dikhe',
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => TodayMenuScreen(posApi: posApi, session: session),
+                ),
+              ),
+            ),
           if (feat.enableTablesKot)
             _MenuTile(
               icon: Icons.table_restaurant_rounded,
               color: const Color(0xFFEA580C),
-              title: 'Tables / Bays & KOT',
-              subtitle: 'Dine-in tables / service bays & 1-tap bill settle',
+              title: isHosp ? 'Tables, Guests & Book Order' : 'Tables / Bays & KOT',
+              subtitle: isHosp
+                  ? 'Select table, Kitne Log (Guests), Fixed Thali & fire KOT'
+                  : 'Dine-in tables / service bays & 1-tap bill settle',
               onTap: () => Navigator.push(
                 context,
                 MaterialPageRoute(
                   builder: (_) => TablesKotScreen(posApi: posApi, session: session),
-                ),
-              ),
-            ),
-          if (feat.enableKdsKitchen || feat.enableOnlineOrders)
-            _MenuTile(
-              icon: Icons.soup_kitchen_rounded,
-              color: const Color(0xFFE11D48),
-              title: 'KDS Kitchen & Online Orders',
-              subtitle: 'Swiggy, Zomato, WhatsApp & kitchen / job queue',
-              onTap: () => Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (_) => KitchenOrdersScreen(posApi: posApi, session: session),
                 ),
               ),
             ),
@@ -257,7 +345,7 @@ class MoreMenuScreen extends StatelessWidget {
             ),
         ],
 
-        if ((session.canBill || session.canViewBills) && feat.enableReturnExchange)
+        if (session.canBill && feat.enableReturnExchange)
           _MenuTile(
             icon: Icons.assignment_return_rounded,
             color: PosTheme.amber,
@@ -274,7 +362,7 @@ class MoreMenuScreen extends StatelessWidget {
             ),
           ),
 
-        if (session.canViewLedger && feat.enableCreditLedger)
+        if (session.isManagerOrOwner && session.canViewLedger && feat.enableCreditLedger)
           _MenuTile(
             icon: Icons.menu_book_rounded,
             color: PosTheme.amber,
@@ -295,15 +383,16 @@ class MoreMenuScreen extends StatelessWidget {
             ),
           ),
 
-        _MenuTile(
-          icon: Icons.qr_code_scanner_rounded,
-          color: const Color(0xFF2563EB),
-          title: 'Wireless PC Barcode Scanner',
-          subtitle: session.linkedStation != null
-              ? 'Linked: ${session.linkedStation!.stationLabel} (${session.linkedStation!.stationCode})'
-              : 'Pair phone camera to PC Billing & Receive UPI QRs',
-          onTap: onOpenPcScanner,
-        ),
+        if (!isHosp && !session.isChef && !session.isWaiter)
+          _MenuTile(
+            icon: Icons.qr_code_scanner_rounded,
+            color: const Color(0xFF2563EB),
+            title: 'Wireless PC Barcode Scanner',
+            subtitle: session.linkedStation != null
+                ? 'Linked: ${session.linkedStation!.stationLabel} (${session.linkedStation!.stationCode})'
+                : 'Pair phone camera to PC Billing & Receive UPI QRs',
+            onTap: onOpenPcScanner,
+          ),
 
         AnimatedBuilder(
           animation: posApi.offlineSync,

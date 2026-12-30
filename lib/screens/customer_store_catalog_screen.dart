@@ -393,7 +393,7 @@ class _CustomerStoreCatalogScreenState
                                       ),
                                     ),
                                     Text(
-                                      '${p.category}${p.size != null && p.size!.isNotEmpty ? " • ${p.size}" : ""}',
+                                      '${p.category}${_store.features.hasSizeColor && p.size != null && p.size!.isNotEmpty ? " • ${p.size}" : (p.packSize != null && p.packSize!.isNotEmpty ? " • ${p.packSize}" : "")}',
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: const TextStyle(

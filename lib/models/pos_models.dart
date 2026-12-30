@@ -148,7 +148,6 @@ class CategoryFeaturesModel {
       return CategoryFeaturesModel(
         hasSizeColor: code == 'CLOTH_RETAIL' ||
             code == 'ELECTRONICS' ||
-            isHospitality ||
             code == 'HARDWARE_PAINT' ||
             code == 'JEWELLERY' ||
             code == 'GENERAL',
@@ -179,6 +178,7 @@ class CategoryFeaturesModel {
         enableShiftClose: true,
         enablePurchases: code == 'CLOTH_RETAIL' ||
             code == 'GROCERY' ||
+            code == 'RESTAURANT_CAFE' ||
             code == 'MEDICAL_PHARMA' ||
             code == 'ELECTRONICS' ||
             code == 'REPAIR_SERVICE' ||
@@ -199,6 +199,7 @@ class CategoryFeaturesModel {
             code == 'JEWELLERY' ||
             code == 'GENERAL',
         enableExpenses: code == 'GROCERY' ||
+            code == 'RESTAURANT_CAFE' ||
             code == 'HARDWARE_PAINT' ||
             code == 'GENERAL',
         enableVoiceBilling: true,
@@ -229,7 +230,7 @@ class CategoryFeaturesModel {
         ? json['hasKotTable'] as bool
         : base.enableTablesKot;
     return CategoryFeaturesModel(
-      hasSizeColor: pickBool('hasSizeColor', base.hasSizeColor),
+      hasSizeColor: isHospitality ? false : pickBool('hasSizeColor', base.hasSizeColor),
       hasExpiryBatch: pickBool('hasExpiryBatch', base.hasExpiryBatch),
       hasLooseWeight: pickBool('hasLooseWeight', base.hasLooseWeight),
       hasSerialImei: pickBool('hasSerialImei', base.hasSerialImei),
@@ -281,11 +282,13 @@ class StoreProfile {
     required this.category,
     required this.ownerName,
     required this.phone,
+    this.altPhone,
     this.email,
     this.address,
     this.city,
     this.state,
     this.gstin,
+    this.defaultHsn,
     this.upiId,
     this.upiName,
     required this.showUpiQrOnScanner,
@@ -298,6 +301,7 @@ class StoreProfile {
     this.tagline,
     this.signatureText,
     this.businessCategoryCode,
+    this.featureOverrides,
     CategoryFeaturesModel? features,
   }) : features = features ??
             CategoryFeaturesModel.fromJson(
@@ -311,11 +315,13 @@ class StoreProfile {
   final String category;
   final String ownerName;
   final String phone;
+  final String? altPhone;
   final String? email;
   final String? address;
   final String? city;
   final String? state;
   final String? gstin;
+  final String? defaultHsn;
   final String? upiId;
   final String? upiName;
   final bool showUpiQrOnScanner;
@@ -328,6 +334,7 @@ class StoreProfile {
   final String? tagline;
   final String? signatureText;
   final String? businessCategoryCode;
+  final Map<String, dynamic>? featureOverrides;
   final CategoryFeaturesModel features;
 
   factory StoreProfile.fromJson(Map<String, dynamic> json) {
@@ -340,11 +347,13 @@ class StoreProfile {
       category: (json['category'] ?? 'GENERAL').toString(),
       ownerName: (json['ownerName'] ?? '').toString(),
       phone: (json['phone'] ?? '').toString(),
+      altPhone: json['altPhone']?.toString(),
       email: json['email']?.toString(),
       address: json['address']?.toString(),
       city: json['city']?.toString(),
       state: json['state']?.toString(),
       gstin: json['gstin']?.toString(),
+      defaultHsn: json['defaultHsn']?.toString(),
       upiId: json['upiId']?.toString(),
       upiName: json['upiName']?.toString(),
       showUpiQrOnScanner: json['showUpiQrOnScanner'] == true,
@@ -357,6 +366,9 @@ class StoreProfile {
       tagline: json['tagline']?.toString(),
       signatureText: json['signatureText']?.toString(),
       businessCategoryCode: json['businessCategoryCode']?.toString(),
+      featureOverrides: json['featureOverrides'] is Map<String, dynamic>
+          ? Map<String, dynamic>.from(json['featureOverrides'] as Map)
+          : null,
       features: CategoryFeaturesModel.fromJson(
         json['categoryFeatures'] is Map<String, dynamic>
             ? json['categoryFeatures'] as Map<String, dynamic>
@@ -373,11 +385,13 @@ class StoreProfile {
         'category': category,
         'ownerName': ownerName,
         'phone': phone,
+        'altPhone': altPhone,
         'email': email,
         'address': address,
         'city': city,
         'state': state,
         'gstin': gstin,
+        'defaultHsn': defaultHsn,
         'upiId': upiId,
         'upiName': upiName,
         'showUpiQrOnScanner': showUpiQrOnScanner,
@@ -389,6 +403,7 @@ class StoreProfile {
         'tagline': tagline,
         'signatureText': signatureText,
         'businessCategoryCode': businessCategoryCode,
+        'featureOverrides': featureOverrides,
         'categoryFeatures': features.toJson(),
         if (planName != null) 'plan': {'name': planName},
       };
@@ -420,11 +435,20 @@ class UserSession {
   bool get isManagerOrOwner =>
       role == 'STORE_OWNER' || role == 'MANAGER' || role == 'SUPER_ADMIN';
 
+  bool get isWaiter => role == 'WAITER';
+  bool get isChef => role == 'CHEF';
+
   bool get canBill =>
       role == 'STORE_OWNER' ||
       role == 'MANAGER' ||
       role == 'CASHIER' ||
       role == 'SUPER_ADMIN';
+
+  bool get canTakeOrders =>
+      canBill || role == 'WAITER';
+
+  bool get canViewKitchen =>
+      canTakeOrders || role == 'CHEF';
 
   bool get canManageStock =>
       role == 'STORE_OWNER' ||
@@ -453,6 +477,10 @@ class UserSession {
         return 'Store Owner';
       case 'MANAGER':
         return 'Store Manager';
+      case 'WAITER':
+        return 'Waiter / Captain';
+      case 'CHEF':
+        return 'Chef / Kitchen Cook';
       case 'CASHIER':
         return 'Cashier';
       case 'SCANNER_STAFF':
@@ -571,7 +599,9 @@ class PosProduct {
   static String? resolveImageUrl(String serverUrl, String? rawUrl) {
     final clean = (rawUrl ?? '').trim();
     if (clean.isEmpty) return null;
-    if (clean.startsWith('http://') || clean.startsWith('https://')) {
+    if (clean.startsWith('data:') ||
+        clean.startsWith('http://') ||
+        clean.startsWith('https://')) {
       return clean;
     }
     final base = serverUrl.endsWith('/')
@@ -792,6 +822,8 @@ class PosInvoice {
     required this.customerName,
     this.customerPhone,
     this.customerGstin,
+    this.tableName,
+    this.kotNo,
     required this.subtotal,
     required this.discountType,
     required this.discountValue,
@@ -820,6 +852,8 @@ class PosInvoice {
   final String customerName;
   final String? customerPhone;
   final String? customerGstin;
+  final String? tableName;
+  final String? kotNo;
   final double subtotal;
   final String discountType;
   final double discountValue;
@@ -853,6 +887,8 @@ class PosInvoice {
       customerName: (json['customerName'] ?? 'Walk-in Customer').toString(),
       customerPhone: json['customerPhone']?.toString(),
       customerGstin: json['customerGstin']?.toString(),
+      tableName: json['tableName']?.toString(),
+      kotNo: json['kotNo']?.toString(),
       subtotal: toDouble(json['subtotal']),
       discountType: (json['discountType'] ?? 'FLAT').toString(),
       discountValue: toDouble(json['discountValue']),
@@ -890,6 +926,8 @@ class PosInvoice {
         'customerName': customerName,
         'customerPhone': customerPhone,
         'customerGstin': customerGstin,
+        'tableName': tableName,
+        'kotNo': kotNo,
         'subtotal': subtotal,
         'discountType': discountType,
         'discountValue': discountValue,
@@ -1678,6 +1716,34 @@ class GstSlabModel {
   }
 }
 
+class ProductProfitRowModel {
+  ProductProfitRowModel({
+    required this.productName,
+    required this.category,
+    required this.qty,
+    required this.revenue,
+    required this.totalCost,
+    required this.profit,
+  });
+
+  final String productName;
+  final String category;
+  final double qty;
+  final double revenue;
+  final double totalCost;
+  final double profit;
+
+  factory ProductProfitRowModel.fromJson(Map<String, dynamic> j) =>
+      ProductProfitRowModel(
+        productName: (j['productName'] ?? '').toString(),
+        category: (j['category'] ?? '').toString(),
+        qty: toDouble(j['qty']),
+        revenue: toDouble(j['revenue']),
+        totalCost: toDouble(j['totalCost']),
+        profit: toDouble(j['profit']),
+      );
+}
+
 class GstReportModel {
   GstReportModel({
     required this.periodDays,
@@ -1702,6 +1768,9 @@ class GstReportModel {
     required this.b2cCount,
     required this.b2cTotal,
     required this.slabs,
+    this.fromDate = '',
+    this.toDate = '',
+    this.productProfits = const [],
   });
 
   final int periodDays;
@@ -1726,6 +1795,9 @@ class GstReportModel {
   final int b2cCount;
   final double b2cTotal;
   final List<GstSlabModel> slabs;
+  final String fromDate;
+  final String toDate;
+  final List<ProductProfitRowModel> productProfits;
 
   factory GstReportModel.fromJson(Map<String, dynamic> json) {
     final s = json['summary'] is Map<String, dynamic>
@@ -1763,6 +1835,13 @@ class GstReportModel {
           .whereType<Map<String, dynamic>>()
           .map(GstSlabModel.fromJson)
           .toList(),
+      fromDate: (json['fromDate'] ?? '').toString(),
+      toDate: (json['toDate'] ?? '').toString(),
+      productProfits:
+          (json['productProfits'] is List ? json['productProfits'] as List : const [])
+              .whereType<Map<String, dynamic>>()
+              .map(ProductProfitRowModel.fromJson)
+              .toList(),
     );
   }
 }
@@ -1770,6 +1849,47 @@ class GstReportModel {
 // =========================================================================
 // Petpooja Operations Models: Dining Tables, KDS KOTs, Coupons, Shift Close
 // =========================================================================
+
+class TableBillModel {
+  TableBillModel({
+    required this.id,
+    required this.invoiceNo,
+    required this.customerName,
+    this.customerPhone,
+    this.tableName,
+    this.kotNo,
+    required this.grandTotal,
+    required this.paymentMode,
+    required this.createdAt,
+    this.itemSummary = '',
+  });
+
+  final String id;
+  final String invoiceNo;
+  final String customerName;
+  final String? customerPhone;
+  final String? tableName;
+  final String? kotNo;
+  final double grandTotal;
+  final String paymentMode;
+  final DateTime createdAt;
+  final String itemSummary;
+
+  factory TableBillModel.fromJson(Map<String, dynamic> j) => TableBillModel(
+        id: (j['id'] ?? '').toString(),
+        invoiceNo: (j['invoiceNo'] ?? '').toString(),
+        customerName: (j['customerName'] ?? 'Guest').toString(),
+        customerPhone: j['customerPhone']?.toString(),
+        tableName: j['tableName']?.toString(),
+        kotNo: j['kotNo']?.toString(),
+        grandTotal: toDouble(j['grandTotal']),
+        paymentMode: (j['paymentMode'] ?? 'CASH').toString(),
+        createdAt:
+            DateTime.tryParse((j['createdAt'] ?? '').toString())?.toLocal() ??
+            DateTime.now(),
+        itemSummary: (j['itemSummary'] ?? '').toString(),
+      );
+}
 
 class DiningTableModel {
   DiningTableModel({
@@ -1781,6 +1901,7 @@ class DiningTableModel {
     required this.guestCount,
     this.currentKotId,
     this.activeKot,
+    this.activeKots = const [],
   });
 
   final String id;
@@ -1791,8 +1912,27 @@ class DiningTableModel {
   final int guestCount;
   final String? currentKotId;
   final KitchenOrderModel? activeKot;
+  final List<KitchenOrderModel> activeKots;
+
+  List<KitchenOrderModel> get runningOrders {
+    if (activeKots.isNotEmpty) return activeKots;
+    return activeKot != null ? [activeKot!] : const [];
+  }
+
+  double get combinedRunningTotal =>
+      runningOrders.fold<double>(0, (sum, k) => sum + k.totalAmount);
 
   factory DiningTableModel.fromJson(Map<String, dynamic> json) {
+    final parsedKots = (json['activeKots'] is List ? json['activeKots'] as List : const [])
+        .whereType<Map<String, dynamic>>()
+        .map(KitchenOrderModel.fromJson)
+        .toList();
+    final singleKot = json['activeKot'] is Map<String, dynamic>
+        ? KitchenOrderModel.fromJson(json['activeKot'] as Map<String, dynamic>)
+        : (parsedKots.isNotEmpty ? parsedKots.first : null);
+    if (parsedKots.isEmpty && singleKot != null) {
+      parsedKots.add(singleKot);
+    }
     return DiningTableModel(
       id: (json['id'] ?? '').toString(),
       areaName: (json['areaName'] ?? 'Main Hall').toString(),
@@ -1801,10 +1941,203 @@ class DiningTableModel {
       status: (json['status'] ?? 'VACANT').toString(),
       guestCount: toInt(json['guestCount']),
       currentKotId: json['currentKotId']?.toString(),
-      activeKot: json['activeKot'] is Map<String, dynamic>
-          ? KitchenOrderModel.fromJson(json['activeKot'] as Map<String, dynamic>)
-          : null,
+      activeKot: singleKot,
+      activeKots: parsedKots,
     );
+  }
+}
+
+class VerticalCategoryPreset {
+  const VerticalCategoryPreset({
+    required this.code,
+    required this.panelTitle,
+    required this.itemLabel,
+    required this.tableLabel,
+    required this.billLabel,
+    required this.unitPresets,
+    required this.categories,
+    required this.variantPresets,
+    required this.isHospitality,
+    required this.isCloth,
+  });
+
+  final String code;
+  final String panelTitle;
+  final String itemLabel;
+  final String tableLabel;
+  final String billLabel;
+  final List<String> unitPresets;
+  final List<String> categories;
+  final List<String> variantPresets;
+  final bool isHospitality;
+  final bool isCloth;
+
+  static VerticalCategoryPreset forStore(StoreProfile? store) {
+    final code = (store?.businessCategoryCode?.trim().isNotEmpty == true
+            ? store!.businessCategoryCode!
+            : (store?.category ?? 'GENERAL'))
+        .toUpperCase();
+    switch (code) {
+      case 'RESTAURANT_CAFE':
+        return const VerticalCategoryPreset(
+          code: 'RESTAURANT_CAFE',
+          panelTitle: 'Cafe & Restaurant POS',
+          itemLabel: 'Menu Dish / Fixed Thali',
+          tableLabel: 'Tables & Multi-Seat KOT',
+          billLabel: 'Table / Takeaway Bill',
+          unitPresets: ['pcs', 'plate', 'half', 'full', 'thali', 'combo', 'bowl', 'cup', 'glass', 'box'],
+          categories: [
+            'Roti & Chapati',
+            'Dal & Rice',
+            'Sabzi & Main Course',
+            'Fixed Thali & Combos',
+            'Starters & Snacks',
+            'Tea, Coffee & Drinks',
+            'Fast Food & Chinese',
+            'Desserts & Sweets',
+          ],
+          variantPresets: ['Fixed Thali', 'Half Plate', 'Full Plate', '1 Piece', 'Combo Meal', 'Single Cup'],
+          isHospitality: true,
+          isCloth: false,
+        );
+      case 'HOTEL_RESORT':
+        return const VerticalCategoryPreset(
+          code: 'HOTEL_RESORT',
+          panelTitle: 'Hotel & Room Service POS',
+          itemLabel: 'Room Tariff / Dining Item',
+          tableLabel: 'Rooms & Dining Tables',
+          billLabel: 'Folio / Dining Bill',
+          unitPresets: ['night', 'plate', 'thali', 'combo', 'service', 'hr', 'pcs'],
+          categories: [
+            'Room Stay & Tariff',
+            'Room Service Food',
+            'Fixed Thali & Combos',
+            'Restaurant & Dining',
+            'Banquet & Hall',
+            'Laundry & Housekeeping',
+          ],
+          variantPresets: ['Standard AC', 'Deluxe', 'Suite', 'Half Plate', 'Full Plate', 'Fixed Thali'],
+          isHospitality: true,
+          isCloth: false,
+        );
+      case 'CLOTH_RETAIL':
+        return const VerticalCategoryPreset(
+          code: 'CLOTH_RETAIL',
+          panelTitle: 'Garments & Boutique POS',
+          itemLabel: 'Garment / Fashion SKU',
+          tableLabel: 'Counter Billing',
+          billLabel: 'Retail Invoice',
+          unitPresets: ['pcs', 'set', 'pair', 'meter', 'box', 'pack'],
+          categories: ['Men Wear', 'Women Wear', 'Kids Wear', 'Ethnic & Sarees', 'Innerwear & Socks', 'Footwear'],
+          variantPresets: ['Free Size', 'S', 'M', 'L', 'XL', 'XXL', '32', '34', '36'],
+          isHospitality: false,
+          isCloth: true,
+        );
+      case 'GROCERY':
+        return const VerticalCategoryPreset(
+          code: 'GROCERY',
+          panelTitle: 'Kirana & Supermart POS',
+          itemLabel: 'Grocery / Packaged Item',
+          tableLabel: 'Quick Counter POS',
+          billLabel: 'Kirana Bill',
+          unitPresets: ['pack', 'kg', 'g', 'ltr', 'ml', 'tin', 'jar', 'pcs', 'box', 'bottle'],
+          categories: ['Grains & Staples', 'Oils & Ghee', 'Dairy & Bread', 'Snacks & Biscuits', 'Beverages', 'Personal Care', 'Spices & Masala'],
+          variantPresets: ['100g', '250g', '500g', '1kg', '500ml', '1 Ltr', '1 Tin', '1 Jar'],
+          isHospitality: false,
+          isCloth: false,
+        );
+      case 'MEDICAL_PHARMA':
+        return const VerticalCategoryPreset(
+          code: 'MEDICAL_PHARMA',
+          panelTitle: 'Pharmacy & Chemist POS',
+          itemLabel: 'Medicine / Batch SKU',
+          tableLabel: 'Pharmacy Counter',
+          billLabel: 'Chemist Bill',
+          unitPresets: ['strip', 'bottle', 'pcs', 'box', 'tube', 'vial', 'pack'],
+          categories: ['Tablets & Capsules', 'Syrups & Liquids', 'Injections', 'OTC & First Aid', 'Baby & Mother Care', 'Surgical & Devices'],
+          variantPresets: ['10 Tabs', '15 Tabs', '100ml', '200ml', '30g Tube'],
+          isHospitality: false,
+          isCloth: false,
+        );
+      case 'SWEET_SHOP':
+        return const VerticalCategoryPreset(
+          code: 'SWEET_SHOP',
+          panelTitle: 'Mithai, Bakery & Namkeen POS',
+          itemLabel: 'Sweet / Bakery Item',
+          tableLabel: 'Party & Counter Orders',
+          billLabel: 'Mithai Bill',
+          unitPresets: ['kg', 'g', 'box', 'pcs', 'tray', 'pack', 'tin'],
+          categories: ['Desi Ghee Sweets', 'Dry Fruit Mithai', 'Bengali Sweets', 'Namkeen & Farsan', 'Cakes & Pastries', 'Gift Hampers'],
+          variantPresets: ['250g', '500g', '1kg', 'Box 500g', 'Box 1kg', 'Gift Tray'],
+          isHospitality: false,
+          isCloth: false,
+        );
+      case 'SALON_SPA':
+        return const VerticalCategoryPreset(
+          code: 'SALON_SPA',
+          panelTitle: 'Salon, Parlour & Spa POS',
+          itemLabel: 'Service / Beauty Product',
+          tableLabel: 'Chairs & Stylist Stations',
+          billLabel: 'Service Bill',
+          unitPresets: ['service', 'session', 'pkg', 'pcs', 'bottle', 'ml'],
+          categories: ['Haircut & Styling', 'Facial & Cleanup', 'Bridal & Makeup', 'Spa & Massage', 'Beard & Grooming', 'Retail Beauty Care'],
+          variantPresets: ['30 Mins', '45 Mins', '60 Mins', 'Full Package'],
+          isHospitality: false,
+          isCloth: false,
+        );
+      case 'CLINIC_LAB':
+        return const VerticalCategoryPreset(
+          code: 'CLINIC_LAB',
+          panelTitle: 'Clinic & Diagnostics POS',
+          itemLabel: 'Test / Consultation',
+          tableLabel: 'OPD Cabins & Sample Bays',
+          billLabel: 'OPD / Lab Receipt',
+          unitPresets: ['test', 'visit', 'session', 'pkg', 'pcs'],
+          categories: ['OPD Consultation', 'Blood & Pathology', 'X-Ray & Ultrasound', 'Dental & Procedures', 'Health Checkup Packages'],
+          variantPresets: ['Standard', 'Fast Report', 'Home Collection'],
+          isHospitality: false,
+          isCloth: false,
+        );
+      case 'REPAIR_SERVICE':
+        return const VerticalCategoryPreset(
+          code: 'REPAIR_SERVICE',
+          panelTitle: 'Workshop & Repair Garage POS',
+          itemLabel: 'Spare Part / Labour Job',
+          tableLabel: 'Service Bays & Job Cards',
+          billLabel: 'Job Card Invoice',
+          unitPresets: ['service', 'job', 'pcs', 'hr', 'ltr', 'set'],
+          categories: ['Labour & Servicing', 'Engine Oil & Filters', 'Spare Parts', 'Tyres & Battery', 'AC & Electrical'],
+          variantPresets: ['2-Wheeler', '4-Wheeler', 'Mobile Repair', 'Laptop Service'],
+          isHospitality: false,
+          isCloth: false,
+        );
+      case 'ELECTRONICS':
+        return const VerticalCategoryPreset(
+          code: 'ELECTRONICS',
+          panelTitle: 'Mobile & Electronics POS',
+          itemLabel: 'Device / Serial SKU',
+          tableLabel: 'IMEI & Warranty Counter',
+          billLabel: 'GST Warranty Invoice',
+          unitPresets: ['pcs', 'box', 'set', 'meter'],
+          categories: ['Smartphones', 'Chargers & Cables', 'Audio & Earbuds', 'Home Appliances', 'Laptops & Accessories'],
+          variantPresets: ['128GB', '256GB', '1 Year Warranty'],
+          isHospitality: false,
+          isCloth: false,
+        );
+      default:
+        return VerticalCategoryPreset(
+          code: code,
+          panelTitle: '${store?.category ?? "Retail"} Command POS',
+          itemLabel: 'Product / Service',
+          tableLabel: 'Counter Billing',
+          billLabel: 'Tax Invoice',
+          unitPresets: const ['pcs', 'pack', 'kg', 'g', 'ltr', 'ml', 'box', 'tin', 'jar', 'service'],
+          categories: const ['General', 'Featured', 'Daily Essentials', 'Services'],
+          variantPresets: const ['Standard', 'Small', 'Regular', 'Large', 'Pack'],
+          isHospitality: false,
+          isCloth: store?.features.hasSizeColor == true,
+        );
+    }
   }
 }
 
@@ -1849,8 +2182,11 @@ class KitchenOrderModel {
     required this.status,
     this.tableId,
     this.tableName,
+    this.invoiceId,
     required this.customerName,
     this.customerPhone,
+    this.notes,
+    this.createdBy,
     required this.items,
     required this.subtotal,
     required this.totalAmount,
@@ -1864,8 +2200,11 @@ class KitchenOrderModel {
   final String status;
   final String? tableId;
   final String? tableName;
+  final String? invoiceId;
   final String customerName;
   final String? customerPhone;
+  final String? notes;
+  final String? createdBy;
   final List<KitchenOrderItemModel> items;
   final double subtotal;
   final double totalAmount;
@@ -1880,8 +2219,11 @@ class KitchenOrderModel {
       status: (json['status'] ?? 'PREPARING').toString(),
       tableId: json['tableId']?.toString(),
       tableName: json['tableName']?.toString(),
+      invoiceId: json['invoiceId']?.toString(),
       customerName: (json['customerName'] ?? 'Walk-in').toString(),
       customerPhone: json['customerPhone']?.toString(),
+      notes: json['notes']?.toString(),
+      createdBy: json['createdBy']?.toString(),
       items: (json['items'] is List ? json['items'] as List : const [])
           .whereType<Map<String, dynamic>>()
           .map(KitchenOrderItemModel.fromJson)

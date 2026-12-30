@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 
 import '../models/pos_models.dart';
@@ -24,41 +26,51 @@ class ProductThumbnail extends StatelessWidget {
       return _placeholder();
     }
 
+    final isDataImg = resolved.startsWith('data:image/') && resolved.contains(';base64,');
+
     return ClipRRect(
       borderRadius: BorderRadius.circular(borderRadius),
       child: Container(
         width: size,
         height: size,
-        padding: const EdgeInsets.all(2),
+        padding: EdgeInsets.all(isDataImg ? 2 : 0),
         decoration: BoxDecoration(
           color: Colors.white,
           borderRadius: BorderRadius.circular(borderRadius),
           border: Border.all(color: PosTheme.border),
         ),
-        child: Image.network(
-          resolved,
-          width: size,
-          height: size,
-          fit: BoxFit.contain,
-          errorBuilder: (_, _, _) => _placeholder(),
-          loadingBuilder: (_, child, progress) {
-            if (progress == null) return child;
-            return Container(
-              width: size,
-              height: size,
-              color: PosTheme.bg,
-              alignment: Alignment.center,
-              child: SizedBox(
-                width: size * 0.35,
-                height: size * 0.35,
-                child: const CircularProgressIndicator(
-                  strokeWidth: 2,
-                  color: PosTheme.primary,
-                ),
+        child: isDataImg
+            ? Image.memory(
+                base64Decode(resolved.split(';base64,').last),
+                width: size,
+                height: size,
+                fit: BoxFit.cover,
+                errorBuilder: (_, _, _) => _placeholder(),
+              )
+            : Image.network(
+                resolved,
+                width: size,
+                height: size,
+                fit: BoxFit.cover,
+                errorBuilder: (_, _, _) => _placeholder(),
+                loadingBuilder: (_, child, progress) {
+                  if (progress == null) return child;
+                  return Container(
+                    width: size,
+                    height: size,
+                    color: PosTheme.bg,
+                    alignment: Alignment.center,
+                    child: SizedBox(
+                      width: size * 0.35,
+                      height: size * 0.35,
+                      child: const CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: PosTheme.primary,
+                      ),
+                    ),
+                  );
+                },
               ),
-            );
-          },
-        ),
       ),
     );
   }

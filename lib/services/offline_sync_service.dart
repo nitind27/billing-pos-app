@@ -216,6 +216,9 @@ class OfflineSyncService extends ChangeNotifier {
   bool isSyncing = false;
   bool sqliteActive = false;
   OfflineSnapshot? snapshot;
+  DashboardSummary? lastServerSummary;
+  String? lastServerSummaryStoreId;
+  int summaryRevision = 0;
   List<QueuedOfflineOp> queue = [];
   SyncScheduleConfig schedule = SyncScheduleConfig.defaults;
 
@@ -875,6 +878,7 @@ class OfflineSyncService extends ChangeNotifier {
       ),
     ];
     await _persistQueue();
+    summaryRevision++;
     notifyListeners();
     return built.invoice;
   }
@@ -1145,12 +1149,28 @@ class OfflineSyncService extends ChangeNotifier {
     notifyListeners();
   }
 
-  void prependCachedInvoice(PosInvoice inv) {
+  void removeCachedProduct(String productId) {
     final base = snapshot;
     if (base == null) return;
-    if (base.invoices.any((i) => i.id == inv.id)) return;
-    snapshot = base.copyWith(invoices: [inv, ...base.invoices]);
+    final next = base.products.where((e) => e.id != productId).toList();
+    snapshot = base.copyWith(products: next);
     unawaited(_persistSnapshot());
+    notifyListeners();
+  }
+
+  void prependCachedInvoice(PosInvoice inv) {
+    final base = snapshot;
+    if (base == null) {
+      summaryRevision++;
+      notifyListeners();
+      return;
+    }
+    if (!base.invoices.any((i) => i.id == inv.id)) {
+      snapshot = base.copyWith(invoices: [inv, ...base.invoices]);
+      unawaited(_persistSnapshot());
+    }
+    summaryRevision++;
+    notifyListeners();
   }
 
   void prependCachedReturn(ReturnExchangeModel ret) {
@@ -1277,7 +1297,18 @@ class OfflineSyncService extends ChangeNotifier {
     return rec;
   }
 
+  void cacheServerSummary(String storeId, DashboardSummary summary) {
+    lastServerSummaryStoreId = storeId;
+    lastServerSummary = summary;
+  }
+
   DashboardSummary buildCachedSummary() {
+    if (isOnline &&
+        lastServerSummary != null &&
+        lastServerSummaryStoreId == _storeKey &&
+        !queue.any((op) => op.type == 'CREATE_INVOICE')) {
+      return lastServerSummary!;
+    }
     final snap = snapshot;
     final prods = snap?.products ?? const <PosProduct>[];
     final invs = snap?.invoices ?? const <PosInvoice>[];
@@ -1285,11 +1316,14 @@ class OfflineSyncService extends ChangeNotifier {
 
     final now = DateTime.now();
     final todayInvs = invs.where(
-      (i) =>
-          i.status != 'CANCELLED' &&
-          i.createdAt.year == now.year &&
-          i.createdAt.month == now.month &&
-          i.createdAt.day == now.day,
+      (i) {
+        final localDt = i.createdAt.toLocal();
+        return i.status != 'CANCELLED' &&
+            i.docType != 'ESTIMATE' &&
+            localDt.year == now.year &&
+            localDt.month == now.month &&
+            localDt.day == now.day;
+      },
     );
 
     var sales = 0.0;
@@ -1302,9 +1336,21 @@ class OfflineSyncService extends ChangeNotifier {
       sales += inv.grandTotal;
       tax += inv.taxAmount;
       credit += inv.dueAmount;
-      cash += inv.cashPaid;
-      upi += inv.upiPaid;
-      card += inv.cardPaid;
+      final sumPaid = inv.cashPaid + inv.upiPaid + inv.cardPaid;
+      if (sumPaid > 0) {
+        cash += inv.cashPaid;
+        upi += inv.upiPaid;
+        card += inv.cardPaid;
+      } else {
+        final settled = inv.paidAmount > 0 ? inv.paidAmount : inv.grandTotal;
+        if (inv.paymentMode == 'CASH') {
+          cash += settled;
+        } else if (inv.paymentMode == 'UPI') {
+          upi += settled;
+        } else if (inv.paymentMode == 'CARD') {
+          card += settled;
+        }
+      }
     }
 
     final totalDue = custs.fold<double>(0, (s, c) => s + c.balanceDue);

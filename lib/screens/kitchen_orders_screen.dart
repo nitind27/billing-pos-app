@@ -1,9 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../models/pos_models.dart';
 import '../services/pos_api.dart';
+import '../services/realtime_socket_service.dart';
 import '../theme/pos_theme.dart';
 import '../widgets/pos_form_sheet.dart';
+import '../widgets/product_thumbnail.dart';
 import 'receipt_sheet.dart';
 
 class KitchenOrdersScreen extends StatefulWidget {
@@ -28,35 +32,76 @@ class _KitchenOrdersScreenState extends State<KitchenOrdersScreen> {
   bool _loading = true;
   String? _error;
   late String _channelFilter;
+  String? _newOrderAlert;
+  final Set<String> _knownOrderIds = {};
+  bool _initialFetched = false;
+  Timer? _liveTimer;
+  StreamSubscription<StoreRealtimeEvent>? _realtimeSub;
 
   @override
   void initState() {
     super.initState();
     _channelFilter = widget.initialChannel;
     _load();
+    _liveTimer = Timer.periodic(
+      const Duration(seconds: 8),
+      (_) => _load(silent: true),
+    );
+    _realtimeSub = widget.posApi.realtime.events.listen((ev) {
+      if (ev.type == 'order' || ev.type == 'table' || ev.type == 'bill' || ev.type == 'sync') {
+        _load(silent: true);
+      }
+    });
   }
 
-  Future<void> _load() async {
-    setState(() {
-      _loading = _orders.isEmpty;
-      _error = null;
-    });
+  @override
+  void dispose() {
+    _realtimeSub?.cancel();
+    _liveTimer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _load({bool silent = false}) async {
+    if (!silent) {
+      setState(() {
+        _loading = _orders.isEmpty;
+        _error = null;
+      });
+    }
     try {
       final results = await Future.wait([
         widget.posApi.fetchKots(widget.session),
-        widget.posApi.fetchProducts(widget.session, limit: 150).then((r) => r.products),
+        if (!silent || _catalog.isEmpty)
+          widget.posApi.fetchProducts(widget.session, limit: 150).then((r) => r.products)
+        else
+          Future.value(_catalog),
       ]);
       if (!mounted) return;
+      final fetchedOrders = results[0] as List<KitchenOrderModel>;
+      if (_initialFetched) {
+        final arrived = fetchedOrders
+            .where((o) => o.status == 'PREPARING' && !_knownOrderIds.contains(o.id))
+            .toList();
+        if (arrived.isNotEmpty) {
+          final first = arrived.first;
+          _newOrderAlert =
+              'Naya Order: ${first.tableName ?? first.channel} · ${first.customerName} (${first.items.length} items)';
+        }
+      }
+      _knownOrderIds
+        ..clear()
+        ..addAll(fetchedOrders.map((o) => o.id));
+      _initialFetched = true;
       setState(() {
-        _orders = results[0] as List<KitchenOrderModel>;
+        _orders = fetchedOrders;
         _catalog = results[1] as List<PosProduct>;
       });
     } on PosApiException catch (e) {
-      if (mounted) setState(() => _error = e.message);
+      if (mounted && !silent) setState(() => _error = e.message);
     } catch (_) {
-      if (mounted) setState(() => _error = 'Failed to load kitchen queue.');
+      if (mounted && !silent) setState(() => _error = 'Failed to load kitchen queue.');
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (mounted && !silent) setState(() => _loading = false);
     }
   }
 
@@ -64,12 +109,20 @@ class _KitchenOrdersScreenState extends State<KitchenOrdersScreen> {
     String channel = 'SWIGGY';
     final nameCtrl = TextEditingController(text: 'Online Customer');
     final phoneCtrl = TextEditingController();
+    String searchQ = '';
     final selectedMap = <String, double>{};
 
     await PosFormSheet.show<void>(
       context,
       title: 'New Online / Delivery Order',
       bodyBuilder: (ctx, setSheetState) {
+          final q = searchQ.trim().toLowerCase();
+          final filteredMenu = _catalog.where((p) {
+            if (p.category.toUpperCase() == 'RAW_MATERIAL') return false;
+            if (q.isEmpty) return true;
+            return p.name.toLowerCase().contains(q) ||
+                p.category.toLowerCase().contains(q);
+          }).toList();
           return Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -106,16 +159,31 @@ class _KitchenOrdersScreenState extends State<KitchenOrdersScreen> {
                 ],
               ),
               const SizedBox(height: 8),
+              TextField(
+                onChanged: (v) => setSheetState(() => searchQ = v),
+                decoration: const InputDecoration(
+                  hintText: 'Search menu dish...',
+                  prefixIcon: Icon(Icons.search_rounded, size: 18),
+                  isDense: true,
+                ),
+              ),
+              const SizedBox(height: 8),
               SizedBox(
                 height: 190,
                 child: ListView.builder(
-                  itemCount: _catalog.take(30).length,
+                  itemCount: filteredMenu.length,
                   itemBuilder: (_, i) {
-                    final p = _catalog[i];
+                    final p = filteredMenu[i];
                     final qty = selectedMap[p.id] ?? 0;
                     return ListTile(
                       dense: true,
                       contentPadding: EdgeInsets.zero,
+                      leading: ProductThumbnail(
+                        serverUrl: widget.session.serverUrl,
+                        imageUrl: p.imageUrl,
+                        size: 38,
+                        borderRadius: 8,
+                      ),
                       title: Text(p.name, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
                       subtitle: Text(formatInr(p.sellingPrice), style: const TextStyle(fontSize: 11)),
                       trailing: Row(
@@ -264,11 +332,18 @@ class _KitchenOrdersScreenState extends State<KitchenOrdersScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('KDS Kitchen & Online Orders'),
+        title: Text(
+          widget.session.isChef
+              ? 'Kitchen Display (Chef Live)'
+              : widget.session.isWaiter
+              ? 'Order Kitchen Status'
+              : 'KDS Kitchen & Online Orders',
+        ),
         backgroundColor: PosTheme.ink,
         foregroundColor: Colors.white,
         actions: [
-          IconButton(icon: const Icon(Icons.add_rounded), onPressed: _openCreateOnlineOrderSheet),
+          if (widget.session.canBill)
+            IconButton(icon: const Icon(Icons.add_rounded), onPressed: _openCreateOnlineOrderSheet),
           IconButton(icon: const Icon(Icons.refresh_rounded), onPressed: _load),
         ],
       ),
@@ -281,6 +356,31 @@ class _KitchenOrdersScreenState extends State<KitchenOrdersScreen> {
               child: ListView(
                 padding: const EdgeInsets.all(14),
                 children: [
+                  if (_newOrderAlert != null)
+                    Container(
+                      margin: const EdgeInsets.only(bottom: 10),
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                      decoration: BoxDecoration(
+                        color: PosTheme.ink,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.notifications_active_rounded, color: PosTheme.primaryBright, size: 18),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              _newOrderAlert!,
+                              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 12.5),
+                            ),
+                          ),
+                          InkWell(
+                            onTap: () => setState(() => _newOrderAlert = null),
+                            child: const Icon(Icons.close_rounded, color: Colors.white70, size: 18),
+                          ),
+                        ],
+                      ),
+                    ),
                   SingleChildScrollView(
                     scrollDirection: Axis.horizontal,
                     child: Row(
@@ -356,35 +456,60 @@ class _KitchenOrdersScreenState extends State<KitchenOrdersScreen> {
                             ),
                             const SizedBox(height: 4),
                             Text(
-                              '${o.customerName} · ${formatInr(o.totalAmount)}',
-                              style: const TextStyle(fontSize: 12, color: PosTheme.muted),
+                              [
+                                o.customerName,
+                                if (o.notes?.isNotEmpty == true) o.notes!,
+                                if (o.createdBy?.isNotEmpty == true) 'By ${o.createdBy!}',
+                                if (!widget.session.isChef) formatInr(o.totalAmount),
+                              ].join(' · '),
+                              style: const TextStyle(fontSize: 12, color: PosTheme.slate, fontWeight: FontWeight.w600),
                             ),
                             const Divider(height: 14),
                             ...o.items.map(
                               (it) => Text(
-                                '• ${formatQtyClean(it.qty)} × ${it.productName}',
-                                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                                '• ${formatQtyClean(it.qty)} × ${it.productName} (${it.unit})',
+                                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800),
                               ),
                             ),
                             if (!isDone) ...[
                               const SizedBox(height: 10),
                               Row(
                                 children: [
-                                  if (o.status == 'PREPARING')
+                                  if (o.status == 'PREPARING' && !widget.session.isWaiter)
                                     Expanded(
-                                      child: OutlinedButton(
+                                      child: FilledButton.icon(
+                                        style: FilledButton.styleFrom(backgroundColor: PosTheme.emerald),
                                         onPressed: () => _setStatus(o, 'READY'),
-                                        child: const Text('Mark Ready'),
+                                        icon: const Icon(Icons.check_circle_outline, size: 17),
+                                        label: const Text('Mark READY'),
                                       ),
                                     ),
-                                  if (o.status == 'PREPARING') const SizedBox(width: 8),
-                                  Expanded(
-                                    child: FilledButton(
-                                      style: FilledButton.styleFrom(backgroundColor: PosTheme.emerald),
-                                      onPressed: () => _convertToBill(o),
-                                      child: const Text('Convert to Bill'),
+                                  if (o.status == 'READY')
+                                    Expanded(
+                                      child: OutlinedButton(
+                                        onPressed: () => _setStatus(o, 'SERVED'),
+                                        child: const Text('Mark Served'),
+                                      ),
                                     ),
-                                  ),
+                                  if (widget.session.canBill) ...[
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: FilledButton(
+                                        style: FilledButton.styleFrom(backgroundColor: PosTheme.ink),
+                                        onPressed: () => _convertToBill(o),
+                                        child: const Text('Settle Bill'),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    IconButton(
+                                      tooltip: 'Delete / Cancel Order',
+                                      onPressed: () async {
+                                        await widget.posApi.deleteKot(widget.session, o.id);
+                                        _load();
+                                      },
+                                      icon: const Icon(Icons.delete_outline, color: PosTheme.danger),
+                                    ),
+                                  ],
                                 ],
                               ),
                             ],

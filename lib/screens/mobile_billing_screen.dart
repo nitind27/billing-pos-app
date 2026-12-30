@@ -1261,9 +1261,10 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final isHosp = VerticalCategoryPreset.forStore(widget.session.store).isHospitality;
     return Column(
       children: [
-        // Top Search + Barcode Scan + Hold + PC Scanner Bar
+        // Top Search + Barcode Scan + Hold
         Container(
           color: Colors.white,
           padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
@@ -1278,7 +1279,9 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
                       textInputAction: TextInputAction.search,
                       onSubmitted: _lookupSubmittedBarcode,
                       decoration: InputDecoration(
-                        hintText: 'Search item, barcode, SKU...',
+                        hintText: isHosp
+                            ? 'Search dish, Fixed Thali, shortcode...'
+                            : 'Search item, barcode, SKU...',
                         prefixIcon: const Icon(Icons.search_rounded, size: 20),
                         suffixIcon: _searchController.text.isNotEmpty
                             ? IconButton(
@@ -1300,26 +1303,28 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
                       ),
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  Tooltip(
-                    message: 'Scan Barcode into Cart',
-                    child: InkWell(
-                      onTap: _scanForBilling,
-                      borderRadius: BorderRadius.circular(12),
-                      child: Container(
-                        padding: const EdgeInsets.all(9),
-                        decoration: BoxDecoration(
-                          color: PosTheme.primary,
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: const Icon(
-                          Icons.qr_code_scanner_rounded,
-                          color: Colors.white,
-                          size: 20,
+                  if (!isHosp) ...[
+                    const SizedBox(width: 8),
+                    Tooltip(
+                      message: 'Scan Barcode into Cart',
+                      child: InkWell(
+                        onTap: _scanForBilling,
+                        borderRadius: BorderRadius.circular(12),
+                        child: Container(
+                          padding: const EdgeInsets.all(9),
+                          decoration: BoxDecoration(
+                            color: PosTheme.primary,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: const Icon(
+                            Icons.qr_code_scanner_rounded,
+                            color: Colors.white,
+                            size: 20,
+                          ),
                         ),
                       ),
                     ),
-                  ),
+                  ],
                   const SizedBox(width: 5),
                   Tooltip(
                     message: 'Hold / Resume Bill',
@@ -1590,12 +1595,14 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
                                 fontWeight: FontWeight.w600,
                               ),
                             ),
-                            const SizedBox(height: 8),
-                            OutlinedButton.icon(
-                              onPressed: widget.onOpenPcScanner,
-                              icon: const Icon(Icons.qr_code_scanner_rounded),
-                              label: const Text('Open Wireless PC Scanner'),
-                            ),
+                            if (!isHosp) ...[
+                              const SizedBox(height: 8),
+                              OutlinedButton.icon(
+                                onPressed: widget.onOpenPcScanner,
+                                icon: const Icon(Icons.qr_code_scanner_rounded),
+                                label: const Text('Open Wireless PC Scanner'),
+                              ),
+                            ],
                           ],
                         ),
                       ),
@@ -1609,7 +1616,7 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
                     itemBuilder: (_, idx) {
                       final p = _products[idx];
                       final qtyInCart = _cartQtyFor(p.id);
-                      final isSvc = isServiceUnitFlutter(p.unit);
+                      final isSvc = isHosp || isServiceUnitFlutter(p.unit);
                       final out = !isSvc && p.isOutOfStock;
                       final atMax = !isSvc && (out || qtyInCart >= p.stockQty);
                       return Container(
@@ -1637,7 +1644,9 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
                                 children: [
                                   Text(p.name, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5)),
                                   Text(
-                                    '${formatInr(p.sellingPrice)} / ${p.unit} • Stock: ${formatQtyClean(p.stockQty)} • GST ${p.gstRate.toInt()}%',
+                                    isHosp
+                                        ? '${formatInr(p.sellingPrice)} / ${p.unit} • GST ${p.gstRate.toInt()}%'
+                                        : '${formatInr(p.sellingPrice)} / ${p.unit} • Stock: ${formatQtyClean(p.stockQty)} • GST ${p.gstRate.toInt()}%',
                                     style: const TextStyle(fontSize: 11, color: PosTheme.muted),
                                   ),
                                 ],
@@ -1684,7 +1693,7 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
                     itemBuilder: (_, idx) {
                       final p = _products[idx];
                       final qtyInCart = _cartQtyFor(p.id);
-                      final isSvc = isServiceUnitFlutter(p.unit);
+                      final isSvc = isHosp || isServiceUnitFlutter(p.unit);
                       final out = !isSvc && p.isOutOfStock;
                       final atMax = !isSvc && (out || qtyInCart >= p.stockQty);
                       return Opacity(
@@ -1729,36 +1738,37 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
                                           ),
                                         ),
                                       ),
-                                      Container(
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 6,
-                                          vertical: 2,
-                                        ),
-                                        decoration: BoxDecoration(
-                                          color: out
-                                              ? const Color(0xFFFEE2E2)
-                                              : p.isLowStock
-                                              ? PosTheme.amberSoft
-                                              : PosTheme.emeraldSoft,
-                                          borderRadius: BorderRadius.circular(6),
-                                        ),
-                                        child: Text(
-                                          isSvc
-                                              ? 'Service'
-                                              : out
-                                              ? 'Out'
-                                              : '${formatQtyClean(p.stockQty)} ${p.unit}',
-                                          style: TextStyle(
-                                            fontSize: 9.5,
-                                            fontWeight: FontWeight.w800,
-                                              color: out
-                                                  ? PosTheme.dangerDark
-                                                  : p.isLowStock
-                                                  ? PosTheme.amber
-                                                  : PosTheme.emerald,
+                                      if (!isHosp)
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 6,
+                                            vertical: 2,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: out
+                                                ? const Color(0xFFFEE2E2)
+                                                : p.isLowStock
+                                                ? PosTheme.amberSoft
+                                                : PosTheme.emeraldSoft,
+                                            borderRadius: BorderRadius.circular(6),
+                                          ),
+                                          child: Text(
+                                            isSvc
+                                                ? 'Service'
+                                                : out
+                                                ? 'Out'
+                                                : '${formatQtyClean(p.stockQty)} ${p.unit}',
+                                            style: TextStyle(
+                                              fontSize: 9.5,
+                                              fontWeight: FontWeight.w800,
+                                                color: out
+                                                    ? PosTheme.dangerDark
+                                                    : p.isLowStock
+                                                    ? PosTheme.amber
+                                                    : PosTheme.emerald,
+                                            ),
                                           ),
                                         ),
-                                      ),
                                     ],
                                   ),
                                   const SizedBox(height: 6),
@@ -1787,9 +1797,9 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
                                       ),
                                     ],
                                   ),
-                                  if ((p.packSize ?? p.size) != null)
+                                  if ((p.packSize ?? (widget.session.store?.features.hasSizeColor == true ? p.size : null)) != null)
                                     Text(
-                                      p.packSize ?? p.size ?? '',
+                                      p.packSize ?? (widget.session.store?.features.hasSizeColor == true ? p.size ?? '' : ''),
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: const TextStyle(

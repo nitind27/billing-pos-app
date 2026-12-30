@@ -1,18 +1,24 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../models/pos_models.dart';
 import '../models/scanner_models.dart';
 import '../services/pos_api.dart';
+import '../services/realtime_socket_service.dart';
 import '../theme/pos_theme.dart';
 import '../widgets/brand_logo.dart';
 import 'bills_screen.dart';
 import 'dashboard_screen.dart';
+import 'kitchen_orders_screen.dart';
 import 'ledger_screen.dart';
+import 'live_orders_screen.dart';
 import 'mobile_billing_screen.dart';
 import 'more_menu_screen.dart';
 import 'pair_screen.dart';
 import 'scanner_screen.dart';
 import 'stock_manager_screen.dart';
+import 'tables_kot_screen.dart';
 import 'sync_center_screen.dart';
 
 class PosHomeShell extends StatefulWidget {
@@ -36,16 +42,61 @@ class PosHomeShell extends StatefulWidget {
 class _PosHomeShellState extends State<PosHomeShell> {
   int _tabIndex = 0;
   final ValueNotifier<int> _voiceOpenNotifier = ValueNotifier<int>(0);
+  final ValueNotifier<int> _dashRefreshNotifier = ValueNotifier<int>(0);
+  StreamSubscription<StoreRealtimeEvent>? _realtimeSub;
 
   @override
   void initState() {
     super.initState();
     _syncSessionProfile();
+    _bindRealtime();
+  }
+
+  @override
+  void didUpdateWidget(covariant PosHomeShell oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.session.storeId != widget.session.storeId ||
+        oldWidget.session.token != widget.session.token) {
+      _bindRealtime();
+    }
+  }
+
+  void _bindRealtime() {
+    widget.posApi.realtime.bindSession(widget.session, () {
+      final s = widget.session;
+      return {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer ${s.token}',
+        'Cookie': 'vb_token=${s.token}${s.storeId != null && s.storeId!.isNotEmpty ? '; vb_active_store=${s.storeId}' : ''}',
+        if (s.storeId != null && s.storeId!.isNotEmpty) 'x-store-id': s.storeId!,
+      };
+    });
+    _realtimeSub?.cancel();
+    _realtimeSub = widget.posApi.realtime.events.listen((ev) {
+      if (!mounted) return;
+      if (ev.type == 'order' && (ev.title?.isNotEmpty ?? false)) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              behavior: SnackBarBehavior.floating,
+              duration: const Duration(seconds: 3),
+              backgroundColor: const Color(0xFF065F46),
+              content: Text(
+                '${ev.title}${ev.summary != null ? ' • ${ev.summary}' : ''}',
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+            ),
+          );
+      }
+    });
   }
 
   @override
   void dispose() {
+    _realtimeSub?.cancel();
     _voiceOpenNotifier.dispose();
+    _dashRefreshNotifier.dispose();
     super.dispose();
   }
 
@@ -114,6 +165,58 @@ class _PosHomeShellState extends State<PosHomeShell> {
 
   List<_NavEntry> _buildTabs() {
     final s = widget.session;
+    if (s.role == 'CHEF') {
+      return [
+        _NavEntry(
+          label: 'Kitchen Live',
+          icon: Icons.soup_kitchen_rounded,
+          builder: () => KitchenOrdersScreen(posApi: widget.posApi, session: s),
+        ),
+        _NavEntry(
+          label: 'Account',
+          icon: Icons.person_outline_rounded,
+          builder: () => MoreMenuScreen(
+            posApi: widget.posApi,
+            session: s,
+            onStoreUpdated: (st) => widget.onSessionUpdated(s.copyWith(store: st)),
+            onOpenPcScanner: _openPcScanner,
+            onLogout: widget.onLogout,
+          ),
+        ),
+      ];
+    }
+
+    if (s.role == 'WAITER') {
+      return [
+        _NavEntry(
+          label: 'Tables & Book',
+          icon: Icons.table_restaurant_rounded,
+          builder: () => TablesKotScreen(posApi: widget.posApi, session: s),
+        ),
+        _NavEntry(
+          label: 'Live Orders',
+          icon: Icons.receipt_long_rounded,
+          builder: () => LiveOrdersScreen(posApi: widget.posApi, session: s),
+        ),
+        _NavEntry(
+          label: 'Kitchen Status',
+          icon: Icons.soup_kitchen_rounded,
+          builder: () => KitchenOrdersScreen(posApi: widget.posApi, session: s),
+        ),
+        _NavEntry(
+          label: 'Account',
+          icon: Icons.person_outline_rounded,
+          builder: () => MoreMenuScreen(
+            posApi: widget.posApi,
+            session: s,
+            onStoreUpdated: (st) => widget.onSessionUpdated(s.copyWith(store: st)),
+            onOpenPcScanner: _openPcScanner,
+            onLogout: widget.onLogout,
+          ),
+        ),
+      ];
+    }
+
     if (s.role == 'SCANNER_STAFF') {
       return [
         _NavEntry(
@@ -144,26 +247,18 @@ class _PosHomeShellState extends State<PosHomeShell> {
     }
 
     if (s.role == 'CASHIER') {
-      final hasCredit = s.store?.features.enableCreditLedger ?? true;
+      final feat = s.store?.features ?? const CategoryFeaturesModel();
+      final hasTables = feat.enableTablesKot;
+      final hasCredit = !hasTables && feat.enableCreditLedger;
       return [
-        _NavEntry(
-          label: 'Home',
-          icon: Icons.home_rounded,
-          builder: () => DashboardScreen(
-            posApi: widget.posApi,
-            session: s,
-            onGoToStock: () => setState(() => _tabIndex = 1),
-            onGoToBills: () => setState(() => _tabIndex = 2),
-            onGoToBilling: () => setState(() => _tabIndex = 1),
-            onOpenVoiceBill: () {
-              setState(() => _tabIndex = 1);
-              WidgetsBinding.instance.addPostFrameCallback((_) {
-                _voiceOpenNotifier.value++;
-              });
-            },
-            onStoreUpdated: (st) => widget.onSessionUpdated(s.copyWith(store: st)),
+        if (hasTables)
+          _NavEntry(
+            label: VerticalCategoryPreset.forStore(s.store).isHospitality
+                ? 'Tables & Pay'
+                : 'Bays',
+            icon: Icons.table_restaurant_rounded,
+            builder: () => TablesKotScreen(posApi: widget.posApi, session: s),
           ),
-        ),
         _NavEntry(
           label: 'POS Bill',
           icon: Icons.point_of_sale_rounded,
@@ -186,8 +281,8 @@ class _PosHomeShellState extends State<PosHomeShell> {
             builder: () => LedgerScreen(posApi: widget.posApi, session: s),
           ),
         _NavEntry(
-          label: 'More',
-          icon: Icons.grid_view_rounded,
+          label: 'Account',
+          icon: Icons.person_outline_rounded,
           builder: () => MoreMenuScreen(
             posApi: widget.posApi,
             session: s,
@@ -199,7 +294,9 @@ class _PosHomeShellState extends State<PosHomeShell> {
       ];
     }
 
-    // STORE_OWNER / MANAGER / SUPER_ADMIN — Command Center First + Full POS
+    // STORE_OWNER / MANAGER / SUPER_ADMIN — Command Center First + Vertical POS
+    final feat = s.store?.features ?? const CategoryFeaturesModel();
+    final hasTables = feat.enableTablesKot;
     return [
       _NavEntry(
         label: 'Home',
@@ -207,9 +304,53 @@ class _PosHomeShellState extends State<PosHomeShell> {
         builder: () => DashboardScreen(
           posApi: widget.posApi,
           session: s,
-          onGoToStock: () => setState(() => _tabIndex = 2),
-          onGoToBills: () => setState(() => _tabIndex = 3),
+          refreshTrigger: _dashRefreshNotifier,
+          onGoToStock: () => setState(() => _tabIndex = hasTables ? 3 : 2),
+          onGoToBills: () {
+            if (!hasTables) {
+              setState(() => _tabIndex = 3);
+            } else {
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => BillsScreen(
+                    posApi: widget.posApi,
+                    session: s,
+                    initialDateRange: 'TODAY',
+                    showAppBar: true,
+                  ),
+                ),
+              );
+            }
+          },
+          onOpenTodayBills: ([String mode = 'ALL']) {
+            Navigator.of(context)
+                .push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => BillsScreen(
+                      posApi: widget.posApi,
+                      session: s,
+                      initialDateRange: 'TODAY',
+                      initialPaymentMode: mode,
+                      showAppBar: true,
+                    ),
+                  ),
+                )
+                .then((_) => _dashRefreshNotifier.value++);
+          },
+          onOpenLiveOrders: () {
+            Navigator.of(context)
+                .push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => LiveOrdersScreen(
+                      posApi: widget.posApi,
+                      session: s,
+                    ),
+                  ),
+                )
+                .then((_) => _dashRefreshNotifier.value++);
+          },
           onGoToBilling: () => setState(() => _tabIndex = 1),
+          onGoToTables: hasTables ? () => setState(() => _tabIndex = 2) : null,
           onOpenVoiceBill: () {
             setState(() => _tabIndex = 1);
             WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -229,16 +370,27 @@ class _PosHomeShellState extends State<PosHomeShell> {
           voiceTrigger: _voiceOpenNotifier,
         ),
       ),
+      if (hasTables)
+        _NavEntry(
+          label: VerticalCategoryPreset.forStore(s.store).isHospitality
+              ? 'Tables'
+              : 'Bays',
+          icon: Icons.table_restaurant_rounded,
+          builder: () => TablesKotScreen(posApi: widget.posApi, session: s),
+        ),
       _NavEntry(
-        label: 'Stock',
+        label: VerticalCategoryPreset.forStore(s.store).isHospitality
+            ? 'Menu/Stock'
+            : 'Stock',
         icon: Icons.inventory_2_rounded,
         builder: () => StockManagerScreen(posApi: widget.posApi, session: s),
       ),
-      _NavEntry(
-        label: 'Bills',
-        icon: Icons.receipt_long_rounded,
-        builder: () => BillsScreen(posApi: widget.posApi, session: s),
-      ),
+      if (!hasTables)
+        _NavEntry(
+          label: 'Bills',
+          icon: Icons.receipt_long_rounded,
+          builder: () => BillsScreen(posApi: widget.posApi, session: s),
+        ),
       _NavEntry(
         label: 'More',
         icon: Icons.grid_view_rounded,
@@ -299,6 +451,37 @@ class _PosHomeShellState extends State<PosHomeShell> {
           ],
         ),
         actions: [
+          AnimatedBuilder(
+            animation: widget.posApi.realtime,
+            builder: (ctx, _) {
+              final live = widget.posApi.realtime.connected;
+              if (!live) return const SizedBox.shrink();
+              return Container(
+                margin: const EdgeInsets.only(right: 6),
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF064E3B),
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(color: const Color(0xFF34D399)),
+                ),
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.sensors_rounded, size: 12, color: Color(0xFF34D399)),
+                    SizedBox(width: 3),
+                    Text(
+                      'LIVE',
+                      style: TextStyle(
+                        color: Color(0xFFA7F3D0),
+                        fontSize: 9.5,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
           AnimatedBuilder(
             animation: widget.posApi.offlineSync,
             builder: (context, _) {
@@ -366,17 +549,61 @@ class _PosHomeShellState extends State<PosHomeShell> {
               );
             },
           ),
-          IconButton(
-            onPressed: _openPcScanner,
-            tooltip: 'Wireless PC Scanner Mode',
-            icon: const Icon(
-              Icons.qr_code_scanner_rounded,
-              color: Color(0xFF34D399),
+          if ((widget.session.store?.features.enableTablesKot == true ||
+                  widget.session.store?.features.enableKdsKitchen == true ||
+                  widget.session.store?.features.enableOnlineOrders == true) &&
+              widget.session.role != 'CHEF' &&
+              widget.session.role != 'SCANNER_STAFF')
+            Padding(
+              padding: const EdgeInsets.only(right: 6),
+              child: TextButton.icon(
+                style: TextButton.styleFrom(
+                  backgroundColor: const Color(0xFFEA580C),
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                ),
+                onPressed: () => Navigator.of(context)
+                    .push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => LiveOrdersScreen(
+                          posApi: widget.posApi,
+                          session: widget.session,
+                        ),
+                      ),
+                    )
+                    .then((_) => _dashRefreshNotifier.value++),
+                icon: const Icon(Icons.list_alt_rounded, size: 14),
+                label: const Text(
+                  'Orders',
+                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800),
+                ),
+              ),
             ),
-          ),
+          if (!VerticalCategoryPreset.forStore(widget.session.store).isHospitality &&
+              widget.session.role != 'CHEF' &&
+              widget.session.role != 'WAITER')
+            IconButton(
+              onPressed: _openPcScanner,
+              tooltip: 'Wireless PC Scanner Mode',
+              icon: const Icon(
+                Icons.qr_code_scanner_rounded,
+                color: Color(0xFF34D399),
+              ),
+            ),
         ],
       ),
-      body: tabs[safeIdx].builder(),
+      body: IndexedStack(
+        key: ValueKey(
+          '${widget.session.userId}_${widget.session.store?.id ?? ''}_${widget.session.role}',
+        ),
+        index: safeIdx,
+        children: tabs.map((t) => t.builder()).toList(),
+      ),
       bottomNavigationBar: NavigationBarTheme(
         data: NavigationBarThemeData(
           height: 62,
@@ -395,7 +622,10 @@ class _PosHomeShellState extends State<PosHomeShell> {
           labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
           onDestinationSelected: (idx) {
             setState(() => _tabIndex = idx);
-            if (idx == 0) _syncSessionProfile();
+            if (idx == 0) {
+              _syncSessionProfile();
+              _dashRefreshNotifier.value++;
+            }
           },
           destinations: tabs
               .map(
