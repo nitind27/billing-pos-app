@@ -10,6 +10,7 @@ import '../services/realtime_socket_service.dart';
 import '../theme/pos_theme.dart';
 import '../utils/app_toast.dart';
 import '../widgets/app_icon.dart';
+import '../widgets/pos_filter_bar.dart';
 import '../widgets/pos_form_sheet.dart';
 import '../widgets/product_thumbnail.dart';
 import 'receipt_sheet.dart';
@@ -73,6 +74,7 @@ class KitchenOrdersController extends GetxController {
     if (!silent) {
       loading = orders.isEmpty;
       error = null;
+      newOrderAlert = null;
       update();
     }
     try {
@@ -85,14 +87,36 @@ class KitchenOrdersController extends GetxController {
       ]);
       if (isClosed) return;
       final fetchedOrders = results[0] as List<KitchenOrderModel>;
+      final myNameLower = session.name.trim().toLowerCase();
       if (_initialFetched) {
-        final arrived = fetchedOrders
-            .where((o) => o.status == 'PREPARING' && !_knownOrderIds.contains(o.id))
-            .toList();
-        if (arrived.isNotEmpty) {
-          final first = arrived.first;
-          newOrderAlert =
-              'Naya Order: ${first.tableName ?? first.channel} · ${first.customerName} (${first.items.length} items)';
+        if (session.isWaiter) {
+          final readyArrived = fetchedOrders
+              .where((o) =>
+                  o.status == 'READY' &&
+                  _knownOrderIds.contains(o.id) &&
+                  orders.any((prev) => prev.id == o.id && prev.status != 'READY'))
+              .toList();
+          if (readyArrived.isNotEmpty) {
+            final first = readyArrived.first;
+            newOrderAlert =
+                'Order Ready: ${first.tableName ?? first.channel} · ${first.customerName} (${first.kotNo})';
+          }
+        } else if (session.isChef) {
+          final arrived = fetchedOrders
+              .where((o) =>
+                  o.status == 'PREPARING' &&
+                  !_knownOrderIds.contains(o.id) &&
+                  o.createdBy?.trim().toLowerCase() != myNameLower)
+              .toList();
+          if (arrived.isNotEmpty) {
+            final first = arrived.first;
+            final menuList = first.items
+                .take(4)
+                .map((i) => '${formatQtyClean(i.qty)}× ${i.productName}')
+                .join(', ');
+            newOrderAlert =
+                'Naya KOT (${first.kotNo}): ${first.tableName ?? first.channel} • $menuList';
+          }
         }
       }
       _knownOrderIds
@@ -411,13 +435,37 @@ class KitchenOrdersScreen extends StatelessWidget {
           ),
           body: c.loading
               ? const Center(child: CircularProgressIndicator())
-              : c.error != null
-              ? Center(child: Text(c.error!))
               : RefreshIndicator(
                   onRefresh: c.load,
                   child: ListView(
                     padding: const EdgeInsets.all(14),
                     children: [
+                      if (c.error != null)
+                        Container(
+                          margin: const EdgeInsets.only(bottom: 10),
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFFEE2E2),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: PosTheme.danger),
+                          ),
+                          child: Row(
+                            children: [
+                              const AppIcon(HugeIcons.strokeRoundedAlert02, color: PosTheme.danger, size: 18),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  c.error!,
+                                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12, color: PosTheme.danger),
+                                ),
+                              ),
+                              InkWell(
+                                onTap: () { c.error = null; c.update(); },
+                                child: const AppIcon(HugeIcons.strokeRoundedCancel01, color: PosTheme.danger, size: 18),
+                              ),
+                            ],
+                          ),
+                        ),
                       if (c.newOrderAlert != null)
                         Container(
                           margin: const EdgeInsets.only(bottom: 10),
@@ -455,22 +503,19 @@ class KitchenOrdersScreen extends StatelessWidget {
                             ],
                           ),
                         ),
-                      SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        child: Row(
-                          children: ['ALL', 'DINE_IN', 'SWIGGY', 'ZOMATO', 'TAKEAWAY', 'WHATSAPP']
-                              .map(
-                                (ch) => Padding(
-                                  padding: const EdgeInsets.only(right: 6),
-                                  child: ChoiceChip(
-                                    label: Text(ch, style: const TextStyle(fontSize: 11)),
-                                    selected: c.channelFilter == ch,
-                                    onSelected: (_) => c.setChannelFilter(ch),
-                                  ),
-                                ),
-                              )
-                              .toList(),
-                        ),
+                      PosFilterBar<String>(
+                        height: 32,
+                        activeColor: PosTheme.ink,
+                        selected: c.channelFilter,
+                        options: const [
+                          PosFilterOption<String>(value: 'ALL', label: 'All Orders'),
+                          PosFilterOption<String>(value: 'DINE_IN', label: 'Dine-In'),
+                          PosFilterOption<String>(value: 'SWIGGY', label: 'Swiggy'),
+                          PosFilterOption<String>(value: 'ZOMATO', label: 'Zomato'),
+                          PosFilterOption<String>(value: 'TAKEAWAY', label: 'Takeaway'),
+                          PosFilterOption<String>(value: 'WHATSAPP', label: 'WhatsApp'),
+                        ],
+                        onSelected: c.setChannelFilter,
                       ),
                       const SizedBox(height: 10),
                       if (visible.isEmpty)

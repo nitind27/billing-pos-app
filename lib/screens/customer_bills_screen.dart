@@ -10,6 +10,7 @@ import '../services/customer_api.dart';
 import '../services/pos_api.dart';
 import '../theme/pos_theme.dart';
 import '../widgets/app_icon.dart';
+import '../widgets/pos_filter_bar.dart';
 import 'receipt_sheet.dart';
 
 class CustomerBillsController extends GetxController {
@@ -165,43 +166,29 @@ class CustomerBillsScreen extends StatelessWidget {
           child: ListView(
             padding: const EdgeInsets.all(14),
             children: [
-              Wrap(
-                spacing: 6,
-                children: ['ALL', 'PAID', 'DUE']
-                    .map(
-                      (f) => ChoiceChip(
-                        label: Text(
-                          f == 'ALL' ? 'All Bills (${c.bills.length})' : f,
-                          style: const TextStyle(fontSize: 11.5),
-                        ),
-                        selected: c.statusFilter == f,
-                        onSelected: (_) => c.setStatusFilter(f),
-                      ),
-                    )
-                    .toList(),
+              PosFilterBar<String>(
+                height: 34,
+                selected: c.statusFilter,
+                options: [
+                  PosFilterOption(value: 'ALL', label: 'All Bills', count: c.bills.length),
+                  const PosFilterOption(value: 'PAID', label: 'Paid', dotColor: PosTheme.emerald),
+                  const PosFilterOption(value: 'DUE', label: 'Due', dotColor: PosTheme.amber),
+                ],
+                onSelected: c.setStatusFilter,
               ),
               if (storeNames.length > 2) ...[
                 const SizedBox(height: 8),
-                SizedBox(
-                  height: 42,
-                  child: ListView(
-                    scrollDirection: Axis.horizontal,
-                    children: storeNames
-                        .map(
-                          (sn) => Padding(
-                            padding: const EdgeInsets.only(right: 6),
-                            child: ChoiceChip(
-                              label: Text(
-                                sn == 'ALL' ? 'All Stores' : sn,
-                                style: const TextStyle(fontSize: 11),
-                              ),
-                              selected: c.storeFilter == sn,
-                              onSelected: (_) => c.setStoreFilter(sn),
-                            ),
-                          ),
-                        )
-                        .toList(),
-                  ),
+                PosFilterBar<String>(
+                  height: 32,
+                  activeColor: PosTheme.primary,
+                  selected: c.storeFilter,
+                  options: storeNames
+                      .map((sn) => PosFilterOption<String>(
+                            value: sn,
+                            label: sn == 'ALL' ? 'All Stores' : sn,
+                          ))
+                      .toList(),
+                  onSelected: c.setStoreFilter,
                 ),
               ],
               const SizedBox(height: 12),

@@ -420,6 +420,7 @@ class UserSession {
     this.storeId,
     this.store,
     this.linkedStation,
+    this.menuAccess,
   });
 
   final String token;
@@ -431,6 +432,7 @@ class UserSession {
   final String? storeId;
   final StoreProfile? store;
   final PairedStation? linkedStation;
+  final List<String>? menuAccess;
 
   bool get isManagerOrOwner =>
       role == 'STORE_OWNER' || role == 'MANAGER' || role == 'SUPER_ADMIN';
@@ -471,6 +473,29 @@ class UserSession {
   bool get canViewDashboard =>
       role == 'STORE_OWNER' || role == 'MANAGER' || role == 'SUPER_ADMIN';
 
+  bool canOpenMenu(String key) {
+    if (isManagerOrOwner) return true;
+    final access = (menuAccess != null && menuAccess!.isNotEmpty)
+        ? menuAccess!
+        : defaultMenuAccessForRole(role);
+    return access.contains(key);
+  }
+
+  static List<String> defaultMenuAccessForRole(String role) {
+    switch (role) {
+      case 'WAITER':
+        return const ['tables', 'live_orders', 'kitchen'];
+      case 'CHEF':
+        return const ['kitchen'];
+      case 'SCANNER_STAFF':
+        return const ['stock', 'scanner'];
+      case 'CASHIER':
+        return const ['tables', 'pos', 'bills', 'live_orders'];
+      default:
+        return const ['pos', 'bills'];
+    }
+  }
+
   String get roleLabel {
     switch (role) {
       case 'STORE_OWNER':
@@ -496,6 +521,7 @@ class UserSession {
     StoreProfile? store,
     PairedStation? linkedStation,
     bool clearLinkedStation = false,
+    List<String>? menuAccess,
   }) {
     return UserSession(
       token: token,
@@ -508,6 +534,7 @@ class UserSession {
       store: store ?? this.store,
       linkedStation:
           clearLinkedStation ? null : (linkedStation ?? this.linkedStation),
+      menuAccess: menuAccess ?? this.menuAccess,
     );
   }
 
@@ -521,6 +548,7 @@ class UserSession {
         'storeId': storeId,
         'store': store?.toJson(),
         'linkedStation': linkedStation?.toJson(),
+        if (menuAccess != null) 'menuAccess': menuAccess,
       };
 
   String toRawJson() => jsonEncode(toJson());
@@ -541,6 +569,9 @@ class UserSession {
           ? PairedStation.fromJson(
               json['linkedStation'] as Map<String, dynamic>,
             )
+          : null,
+      menuAccess: json['menuAccess'] is List
+          ? (json['menuAccess'] as List).map((e) => e.toString()).toList()
           : null,
     );
   }
@@ -1178,6 +1209,7 @@ class StaffMemberModel {
     required this.role,
     required this.isActive,
     this.scannerStation,
+    this.menuAccess,
   });
 
   final String id;
@@ -1186,8 +1218,10 @@ class StaffMemberModel {
   final String role;
   final bool isActive;
   final StaffScannerStationModel? scannerStation;
+  final List<String>? menuAccess;
 
   factory StaffMemberModel.fromJson(Map<String, dynamic> json) {
+    final rawAccess = json['menuAccess'] ?? json['permissions'];
     return StaffMemberModel(
       id: (json['id'] ?? '').toString(),
       name: (json['name'] ?? '').toString(),
@@ -1198,6 +1232,9 @@ class StaffMemberModel {
           ? StaffScannerStationModel.fromJson(
               json['scannerStation'] as Map<String, dynamic>,
             )
+          : null,
+      menuAccess: rawAccess is List
+          ? rawAccess.map((e) => e.toString()).toList()
           : null,
     );
   }
@@ -2173,6 +2210,32 @@ class KitchenOrderItemModel {
   }
 }
 
+String normalizeKitchenChannel(Map<String, dynamic> json) {
+  final candidates = [
+    json['channel'],
+    json['orderType'],
+    json['source'],
+    json['platform'],
+    json['aggregator'],
+  ];
+  for (final raw in candidates) {
+    final value = (raw ?? '').toString().trim().toUpperCase();
+    if (value.isEmpty) continue;
+    if (value.contains('SWIGGY')) return 'SWIGGY';
+    if (value.contains('ZOMATO')) return 'ZOMATO';
+    if (value.contains('WHATSAPP') || value == 'WA') return 'WHATSAPP';
+    if (value == 'APP' || value.contains('CUSTOMER')) return 'APP';
+    if (value.contains('TAKEAWAY') || value.contains('TAKE_AWAY')) return 'TAKEAWAY';
+    if (value == 'DIRECT' || value == 'ONLINE' || value == 'DELIVERY') return value == 'DELIVERY' ? 'DIRECT' : value;
+    if (value == 'DINE_IN' || value == 'COUNTER') return value;
+  }
+  final notes = (json['notes'] ?? '').toString().toUpperCase();
+  if (notes.contains('SWIGGY')) return 'SWIGGY';
+  if (notes.contains('ZOMATO')) return 'ZOMATO';
+  if (notes.contains('WHATSAPP')) return 'WHATSAPP';
+  return 'DINE_IN';
+}
+
 class KitchenOrderModel {
   KitchenOrderModel({
     required this.id,
@@ -2186,6 +2249,7 @@ class KitchenOrderModel {
     required this.customerName,
     this.customerPhone,
     this.notes,
+    this.guestCount,
     this.createdBy,
     required this.items,
     required this.subtotal,
@@ -2204,6 +2268,7 @@ class KitchenOrderModel {
   final String customerName;
   final String? customerPhone;
   final String? notes;
+  final int? guestCount;
   final String? createdBy;
   final List<KitchenOrderItemModel> items;
   final double subtotal;
@@ -2211,10 +2276,16 @@ class KitchenOrderModel {
   final String createdAt;
 
   factory KitchenOrderModel.fromJson(Map<String, dynamic> json) {
+    final rawNotes = json['notes']?.toString();
+    int? parsedGuests = json['guestCount'] != null ? toInt(json['guestCount']) : null;
+    if ((parsedGuests == null || parsedGuests <= 0) && rawNotes != null) {
+      final m = RegExp(r'(\d+)\s+Guest', caseSensitive: false).firstMatch(rawNotes);
+      if (m != null) parsedGuests = int.tryParse(m.group(1) ?? '');
+    }
     return KitchenOrderModel(
       id: (json['id'] ?? '').toString(),
       kotNo: (json['kotNo'] ?? '').toString(),
-      channel: (json['channel'] ?? 'DINE_IN').toString(),
+      channel: normalizeKitchenChannel(json),
       station: (json['station'] ?? 'MAIN_KITCHEN').toString(),
       status: (json['status'] ?? 'PREPARING').toString(),
       tableId: json['tableId']?.toString(),
@@ -2222,7 +2293,8 @@ class KitchenOrderModel {
       invoiceId: json['invoiceId']?.toString(),
       customerName: (json['customerName'] ?? 'Walk-in').toString(),
       customerPhone: json['customerPhone']?.toString(),
-      notes: json['notes']?.toString(),
+      notes: rawNotes,
+      guestCount: parsedGuests,
       createdBy: json['createdBy']?.toString(),
       items: (json['items'] is List ? json['items'] as List : const [])
           .whereType<Map<String, dynamic>>()

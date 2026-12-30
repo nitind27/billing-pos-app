@@ -180,7 +180,7 @@ class ScannerScreen extends StatelessWidget {
 
             // Mode Selector Pills
             SizedBox(
-              height: 40,
+              height: 34,
               child: ListView.separated(
                 padding: const EdgeInsets.symmetric(horizontal: 14),
                 scrollDirection: Axis.horizontal,
@@ -194,21 +194,50 @@ class ScannerScreen extends StatelessWidget {
                       : m == ScanMode.stockInward
                       ? const Color(0xFF38BDF8)
                       : const Color(0xFF10B981);
-                  return ChoiceChip(
-                    label: Text(m.label),
-                    selected: selected,
-                    showCheckmark: false,
-                    onSelected: (_) => c.setMode(m),
-                    backgroundColor: const Color(0xFF0F172A),
-                    selectedColor: activeColor,
-                    checkmarkColor: Colors.white,
-                    side: BorderSide(
-                      color: selected ? activeColor : const Color(0xFF1E293B),
-                    ),
-                    labelStyle: TextStyle(
-                      color: selected ? const Color(0xFF020617) : Colors.white70,
-                      fontSize: 12,
-                      fontWeight: FontWeight.bold,
+                  return InkWell(
+                    borderRadius: BorderRadius.circular(999),
+                    onTap: () => c.setMode(m),
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 140),
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: selected
+                            ? activeColor
+                            : const Color(0xFF0F172A),
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(
+                          color: selected
+                              ? activeColor
+                              : const Color(0xFF1E293B),
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 6,
+                            height: 6,
+                            decoration: BoxDecoration(
+                              color: selected
+                                  ? const Color(0xFF020617)
+                                  : activeColor,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            m.label,
+                            style: TextStyle(
+                              color: selected
+                                  ? const Color(0xFF020617)
+                                  : Colors.white70,
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   );
                 },

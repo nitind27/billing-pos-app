@@ -10,6 +10,7 @@ import '../services/realtime_socket_service.dart';
 import '../theme/pos_theme.dart';
 import '../utils/app_toast.dart';
 import '../widgets/app_icon.dart';
+import '../widgets/pos_filter_bar.dart';
 import 'receipt_sheet.dart';
 import 'tables_kot_screen.dart';
 
@@ -85,8 +86,9 @@ class LiveOrdersController extends GetxController {
   }
 
   Future<void> load({bool silent = false}) async {
-    if (!silent && orders.isEmpty) {
-      loading = true;
+    if (!silent) {
+      bannerMsg = null;
+      if (orders.isEmpty) loading = true;
       update();
     }
     try {
@@ -351,126 +353,86 @@ class LiveOrdersScreen extends StatelessWidget {
                         ),
                       ),
                     ),
-                    const SizedBox(height: 8),
-                    // Table Number Chips
-                    SizedBox(
-                      height: 32,
-                      child: ListView(
-                        scrollDirection: Axis.horizontal,
-                        children: [
-                          for (final opt in [
-                            ('ALL', 'All Tables'),
-                            ('NO_TABLE', 'Takeaway/Online'),
-                            ...tableOptions.map((t) => (t, t)),
-                          ])
-                            Padding(
-                              padding: const EdgeInsets.only(right: 6),
-                              child: ChoiceChip(
-                                label: Text(
-                                  opt.$2,
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w800,
-                                    color: c.tableFilter == opt.$1 ? Colors.white : PosTheme.ink,
-                                  ),
-                                ),
-                                selected: c.tableFilter == opt.$1,
-                                selectedColor: const Color(0xFFEA580C),
-                                checkmarkColor: Colors.white,
-                                visualDensity: VisualDensity.compact,
-                                onSelected: (_) => c.setTableFilter(opt.$1),
-                              ),
-                            ),
-                        ],
-                      ),
+                    const SizedBox(height: 10),
+                    const Text(
+                      'Order status',
+                      style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: PosTheme.muted),
                     ),
                     const SizedBox(height: 6),
-                    // Status + Date Chips
-                    SizedBox(
-                      height: 32,
-                      child: ListView(
-                        scrollDirection: Axis.horizontal,
-                        children: [
-                          for (final st in const [
-                            ('ACTIVE', 'Active Open'),
-                            ('PREPARING', 'Preparing'),
-                            ('READY', 'Ready'),
-                            ('SERVED', 'Paid / Settled'),
-                            ('CANCELLED', 'Cancelled'),
-                            ('ALL', 'All'),
-                          ])
-                            Padding(
-                              padding: const EdgeInsets.only(right: 6),
-                              child: ChoiceChip(
-                                label: Text(
-                                  st.$2,
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w700,
-                                    color: c.statusFilter == st.$1 ? Colors.white : PosTheme.ink,
-                                  ),
-                                ),
-                                selected: c.statusFilter == st.$1,
-                                selectedColor: PosTheme.ink,
-                                checkmarkColor: Colors.white,
-                                visualDensity: VisualDensity.compact,
-                                onSelected: (_) => c.setStatusFilter(st.$1),
+                    PosFilterBar<String>(
+                      activeColor: PosTheme.ink,
+                      selected: c.statusFilter,
+                      options: [
+                        PosFilterOption<String>(value: 'ACTIVE', label: 'Active', count: activeOrders.length, dotColor: PosTheme.amber),
+                        PosFilterOption<String>(value: 'PREPARING', label: 'Cooking', count: preparingCount, dotColor: const Color(0xFFEA580C)),
+                        PosFilterOption<String>(value: 'READY', label: 'Ready', count: readyCount, dotColor: PosTheme.emerald),
+                        const PosFilterOption<String>(value: 'SERVED', label: 'Paid'),
+                        const PosFilterOption<String>(value: 'CANCELLED', label: 'Cancelled'),
+                        const PosFilterOption<String>(value: 'ALL', label: 'All'),
+                      ],
+                      onSelected: c.setStatusFilter,
+                    ),
+                    const SizedBox(height: 10),
+                    const Text(
+                      'Channel',
+                      style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: PosTheme.muted),
+                    ),
+                    const SizedBox(height: 6),
+                    PosFilterBar<String>(
+                      activeColor: PosTheme.indigo,
+                      selected: c.channelFilter,
+                      options: const [
+                        PosFilterOption<String>(value: 'ALL', label: 'All'),
+                        PosFilterOption<String>(value: 'DINE_IN', label: 'Dine-In'),
+                        PosFilterOption<String>(value: 'TAKEAWAY', label: 'Takeaway'),
+                        PosFilterOption<String>(value: 'ONLINE', label: 'Online'),
+                      ],
+                      onSelected: c.setChannelFilter,
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        const Expanded(
+                          child: Text(
+                            'Table',
+                            style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: PosTheme.muted),
+                          ),
+                        ),
+                        InkWell(
+                          borderRadius: BorderRadius.circular(10),
+                          onTap: c.toggleDateFilter,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                            decoration: BoxDecoration(
+                              color: c.dateFilter == 'TODAY' ? PosTheme.primary : Colors.white,
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(
+                                color: c.dateFilter == 'TODAY' ? PosTheme.primary : PosTheme.border,
                               ),
                             ),
-                          Padding(
-                            padding: const EdgeInsets.only(right: 6),
-                            child: ChoiceChip(
-                              label: Text(
-                                c.dateFilter == 'TODAY' ? 'Today Only' : 'All Dates',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w800,
-                                  color: c.dateFilter == 'TODAY' ? Colors.white : PosTheme.ink,
-                                ),
+                            child: Text(
+                              c.dateFilter == 'TODAY' ? 'Today' : 'All Dates',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w800,
+                                color: c.dateFilter == 'TODAY' ? Colors.white : PosTheme.slate,
                               ),
-                              selected: c.dateFilter == 'TODAY',
-                              selectedColor: PosTheme.primary,
-                              checkmarkColor: Colors.white,
-                              visualDensity: VisualDensity.compact,
-                              onSelected: (_) => c.toggleDateFilter(),
                             ),
                           ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
                     const SizedBox(height: 6),
-                    // Channel Filter Chips
-                    SizedBox(
-                      height: 30,
-                      child: ListView(
-                        scrollDirection: Axis.horizontal,
-                        children: [
-                          for (final ch in const [
-                            ('ALL', 'All Channels'),
-                            ('DINE_IN', 'Dine-In'),
-                            ('TAKEAWAY', 'Takeaway'),
-                            ('ONLINE', 'Online / App'),
-                          ])
-                            Padding(
-                              padding: const EdgeInsets.only(right: 6),
-                              child: ChoiceChip(
-                                label: Text(
-                                  ch.$2,
-                                  style: TextStyle(
-                                    fontSize: 10.5,
-                                    fontWeight: FontWeight.w700,
-                                    color: c.channelFilter == ch.$1 ? Colors.white : PosTheme.muted,
-                                  ),
-                                ),
-                                selected: c.channelFilter == ch.$1,
-                                selectedColor: PosTheme.indigo,
-                                checkmarkColor: Colors.white,
-                                visualDensity: VisualDensity.compact,
-                                onSelected: (_) => c.setChannelFilter(ch.$1),
-                              ),
-                            ),
-                        ],
-                      ),
+                    PosFilterBar<String>(
+                      pickerLabel: 'Select table',
+                      activeColor: const Color(0xFFEA580C),
+                      selected: c.tableFilter,
+                      options: [
+                        const PosFilterOption<String>(value: 'ALL', label: 'All Tables'),
+                        const PosFilterOption<String>(value: 'NO_TABLE', label: 'Takeaway/Online'),
+                        ...tableOptions.map((t) => PosFilterOption<String>(value: t, label: t)),
+                      ],
+                      onSelected: c.setTableFilter,
                     ),
                     if (c.bannerMsg != null) ...[
                       const SizedBox(height: 8),
@@ -482,13 +444,30 @@ class LiveOrdersScreen extends StatelessWidget {
                           borderRadius: BorderRadius.circular(10),
                           border: Border.all(color: PosTheme.emerald),
                         ),
-                        child: Text(
-                          c.bannerMsg!,
-                          style: const TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w800,
-                            color: PosTheme.emerald,
-                          ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                c.bannerMsg!,
+                                style: const TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: PosTheme.emerald,
+                                ),
+                              ),
+                            ),
+                            InkWell(
+                              onTap: () {
+                                c.bannerMsg = null;
+                                c.update();
+                              },
+                              child: const AppIcon(
+                                HugeIcons.strokeRoundedCancel01,
+                                size: 17,
+                                color: PosTheme.emerald,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ],
@@ -569,14 +548,15 @@ class LiveOrdersScreen extends StatelessWidget {
                                           ),
                                         ),
                                       ),
-                                      Text(
-                                        formatInr(o.totalAmount),
-                                        style: const TextStyle(
-                                          fontWeight: FontWeight.w900,
-                                          fontSize: 14,
-                                          color: PosTheme.emerald,
+                                      if (!c.session.isChef)
+                                        Text(
+                                          formatInr(o.totalAmount),
+                                          style: const TextStyle(
+                                            fontWeight: FontWeight.w900,
+                                            fontSize: 14,
+                                            color: PosTheme.emerald,
+                                          ),
                                         ),
-                                      ),
                                     ],
                                   ),
                                   const SizedBox(height: 6),

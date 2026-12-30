@@ -9,6 +9,7 @@ import '../models/scanner_models.dart';
 import 'offline_sync_service.dart';
 import 'realtime_socket_service.dart';
 import 'scanner_api.dart';
+import 'staff_access_store.dart';
 
 class PosApiException implements Exception {
   PosApiException(this.message, {this.statusCode});
@@ -33,8 +34,9 @@ class PosApi {
     try {
       final decoded = jsonDecode(raw);
       if (decoded is Map<String, dynamic>) {
-        final session = UserSession.fromJson(decoded);
+        var session = UserSession.fromJson(decoded);
         if (session.token.isEmpty || session.serverUrl.isEmpty) return null;
+        session = await StaffAccessStore.applyToSession(session);
         await offlineSync.bindSession(session, () => _authHeaders(session));
         realtime.bindSession(session, () => _authHeaders(session));
         return session;
@@ -256,6 +258,7 @@ class PosApi {
       }
     }
 
+    session = await StaffAccessStore.applyToSession(session);
     await offlineSync.saveOfflineLogin(
       serverUrl: baseUrl,
       email: email,
@@ -283,7 +286,8 @@ class PosApi {
       current.serverUrl,
       store,
     );
-    final updated = current.copyWith(store: store, linkedStation: station);
+    var updated = current.copyWith(store: store, linkedStation: station);
+    updated = await StaffAccessStore.applyToSession(updated);
     await saveSession(updated);
     return updated;
   }
@@ -1882,9 +1886,11 @@ class PosApi {
       _throwError(res, 'Failed to fire KOT');
     }
     final data = _decodeJson(res.body);
-    return KitchenOrderModel.fromJson(
-      (data['order'] ?? data['kot']) as Map<String, dynamic>,
-    );
+    final raw = data['order'] ?? data['kot'] ?? data;
+    if (raw is! Map) {
+      throw PosApiException('Kitchen order response was incomplete.');
+    }
+    return KitchenOrderModel.fromJson(Map<String, dynamic>.from(raw));
   }
 
   Future<

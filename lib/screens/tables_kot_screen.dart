@@ -7,6 +7,8 @@ import '../models/pos_models.dart';
 import '../services/pos_api.dart';
 import '../services/realtime_socket_service.dart';
 import '../theme/pos_theme.dart';
+import '../widgets/pos_filter_bar.dart';
+import '../widgets/hospitality_table_card.dart';
 import '../widgets/pos_form_sheet.dart';
 import '../widgets/product_thumbnail.dart';
 import 'receipt_sheet.dart';
@@ -35,8 +37,9 @@ class TablesKotScreenController extends GetxController {
   String? paidBanner;
   String? newOrderNotice;
   final Set<String> _seenKotIds = {};
+  final Set<String> _seenReadyKotIds = {};
   bool _firstLoadDone = false;
-  bool settling = false;
+  String? settlingKotId;
   Timer? _liveTimer;
   StreamSubscription<StoreRealtimeEvent>? _realtimeSub;
 
@@ -66,6 +69,8 @@ class TablesKotScreenController extends GetxController {
     if (!silent) {
       loading = tables.isEmpty;
       error = null;
+      paidBanner = null;
+      newOrderNotice = null;
       if (!isClosed) update();
     }
     try {
@@ -84,20 +89,39 @@ class TablesKotScreenController extends GetxController {
         for (final t in loadedTables)
           for (final k in t.runningOrders) k.id: k,
       };
+      final myNameLower = session.name.trim().toLowerCase();
       if (_firstLoadDone) {
-        final arrived = latestOrders.entries
-            .where((e) => !_seenKotIds.contains(e.key))
-            .map((e) => e.value)
-            .toList();
-        if (arrived.isNotEmpty) {
-          final first = arrived.first;
-          newOrderNotice =
-              'New Order: ${first.tableName ?? ""} · ${first.customerName} (${first.kotNo})';
+        if (session.isWaiter) {
+          // Waiter ONLY gets notified when Kitchen marks an order READY
+          final readyArrived = latestOrders.values
+              .where((k) => k.status == 'READY' && !_seenReadyKotIds.contains(k.id))
+              .toList();
+          if (readyArrived.isNotEmpty) {
+            final first = readyArrived.first;
+            newOrderNotice =
+                'Order Ready: ${first.tableName ?? ""} · ${first.customerName} (${first.kotNo})';
+          }
+        } else if (session.canBill && !session.isChef) {
+          // Cashier/Admin gets notified when new order arrives from someone else (not self)
+          final arrived = latestOrders.entries
+              .where((e) =>
+                  !_seenKotIds.contains(e.key) &&
+                  e.value.createdBy?.trim().toLowerCase() != myNameLower)
+              .map((e) => e.value)
+              .toList();
+          if (arrived.isNotEmpty) {
+            final first = arrived.first;
+            newOrderNotice =
+                'New Order: ${first.tableName ?? ""} · ${first.customerName} (${first.kotNo})';
+          }
         }
       }
       _seenKotIds
         ..clear()
         ..addAll(latestOrders.keys);
+      _seenReadyKotIds
+        ..clear()
+        ..addAll(latestOrders.values.where((k) => k.status == 'READY').map((k) => k.id));
       _firstLoadDone = true;
       tables = loadedTables;
       tableBills = loadedBills;
@@ -234,6 +258,7 @@ class TablesKotScreenController extends GetxController {
     final station = 'MAIN_KITCHEN'.obs;
     final payMode = 'CASH'.obs;
     final busy = false.obs;
+    final mergedTableIds = <String>[].obs;
     final selectedMap = <String, double>{}.obs;
 
     final prodById = {for (final p in catalog) p.id: p};
@@ -327,16 +352,14 @@ class TablesKotScreenController extends GetxController {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             // Multi-Seat Switcher (Allows multiple groups on same table number)
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
                   ...sheetRunningKots.asMap().entries.map((e) {
                     final kot = e.value;
                     final isSel = curActiveKotId == kot.id;
-                    return Padding(
-                      padding: const EdgeInsets.only(right: 6),
-                      child: ChoiceChip(
+                    return ChoiceChip(
                         selected: isSel,
                         selectedColor: PosTheme.amber,
                         checkmarkColor: Colors.white,
@@ -353,7 +376,6 @@ class TablesKotScreenController extends GetxController {
                           bookingStep.value = 2;
                           selectedMap.clear();
                         },
-                      ),
                     );
                   }),
                   ChoiceChip(
@@ -374,8 +396,7 @@ class TablesKotScreenController extends GetxController {
                       selectedMap.clear();
                     },
                   ),
-                ],
-              ),
+              ],
             ),
             const SizedBox(height: 10),
 
@@ -694,7 +715,7 @@ class TablesKotScreenController extends GetxController {
                       ],
                     ),
                     const SizedBox(height: 8),
-                    Wrap(
+                      Wrap(
                       spacing: 6,
                       children: [1, 2, 3, 4, 6, 8].map((g) {
                         final sel = (int.tryParse(curGuestTxt.trim()) ?? 2) == g;
@@ -709,13 +730,113 @@ class TablesKotScreenController extends GetxController {
                         );
                       }).toList(),
                     ),
-                    const SizedBox(height: 12),
-                    FilledButton.icon(
-                      style: FilledButton.styleFrom(backgroundColor: PosTheme.ink),
-                      onPressed: () => bookingStep.value = 2,
-                      icon: const AppIcon(HugeIcons.strokeRoundedRestaurant01, size: 18),
-                      label: const Text('Step 2: Pick Menu & Thali Items →'),
-                    ),
+                    const SizedBox(height: 8),
+                    ...() {
+                      final alreadySeated = sheetRunningKots.fold<int>(
+                        0,
+                        (s, k) => s + (k.guestCount ?? 1),
+                      );
+                      final vacantOthers = tables
+                          .where((t) =>
+                              t.id != liveTable.id &&
+                              t.status == 'VACANT' &&
+                              t.runningOrders.isEmpty)
+                          .toList();
+                      final selectedMergedIds = mergedTableIds.toList();
+                      final extraCap = selectedMergedIds.fold<int>(0, (sum, id) {
+                        final match = tables.where((x) => x.id == id);
+                        return sum + (match.isEmpty ? 0 : match.first.capacity);
+                      });
+                      final effectiveCap = liveTable.capacity + extraCap;
+                      final remainingSeats =
+                          (effectiveCap - alreadySeated).clamp(0, 999);
+                      final reqGuests = int.tryParse(curGuestTxt.trim()) ?? 2;
+                      final overLimit = reqGuests < 1 || reqGuests > remainingSeats;
+                      final combinedName = [
+                        liveTable.tableName,
+                        ...selectedMergedIds.map((id) {
+                          final m = tables.where((x) => x.id == id);
+                          return m.isEmpty ? '' : m.first.tableName;
+                        }).where((s) => s.isNotEmpty),
+                      ].join(' + ');
+
+                      return [
+                        if (vacantOthers.isNotEmpty && alreadySeated == 0) ...[
+                          Container(
+                            padding: const EdgeInsets.all(8),
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: PosTheme.border),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Merge Extra Table ($combinedName · $effectiveCap seats)',
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w800,
+                                    color: PosTheme.ink,
+                                  ),
+                                ),
+                                const SizedBox(height: 6),
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 4,
+                                  children: vacantOthers.map((vt) {
+                                    final picked = mergedTableIds.contains(vt.id);
+                                    return FilterChip(
+                                      visualDensity: VisualDensity.compact,
+                                      selected: picked,
+                                      label: Text(
+                                        '${vt.tableName} (${vt.capacity})',
+                                        style: const TextStyle(fontSize: 11),
+                                      ),
+                                      onSelected: (v) {
+                                        if (v) {
+                                          mergedTableIds.add(vt.id);
+                                        } else {
+                                          mergedTableIds.remove(vt.id);
+                                        }
+                                      },
+                                    );
+                                  }).toList(),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                        ],
+                        if (overLimit) ...[
+                          Container(
+                            padding: const EdgeInsets.all(9),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFFEE2E2),
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: PosTheme.danger),
+                            ),
+                            child: Text(
+                              reqGuests < 1
+                                  ? 'Kam se kam 1 guest select karein.'
+                                  : 'Seat limit exceeded! $combinedName me sirf $remainingSeats seat available hai (Capacity: $effectiveCap, Seated: $alreadySeated). Extra table merge karein ya seats kam karein.',
+                              style: const TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w800,
+                                color: PosTheme.danger,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                        ],
+                        FilledButton.icon(
+                          style: FilledButton.styleFrom(backgroundColor: PosTheme.ink),
+                          onPressed: overLimit ? null : () => bookingStep.value = 2,
+                          icon: const AppIcon(HugeIcons.strokeRoundedRestaurant01, size: 18),
+                          label: const Text('Step 2: Pick Menu & Thali Items →'),
+                        ),
+                      ];
+                    }(),
                   ],
                 ),
               ),
@@ -786,22 +907,17 @@ class TablesKotScreenController extends GetxController {
               ),
             ),
             const SizedBox(height: 6),
-            SizedBox(
-              height: 34,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                itemCount: cats.length,
-                separatorBuilder: (_, _) => const SizedBox(width: 6),
-                itemBuilder: (_, idx) {
-                  final c = cats[idx];
-                  return ChoiceChip(
-                    visualDensity: VisualDensity.compact,
-                    label: Text(c, style: const TextStyle(fontSize: 11)),
-                    selected: curSelectedCat == c,
-                    onSelected: (_) => selectedCat.value = c,
-                  );
-                },
-              ),
+            PosFilterBar<String>(
+              height: 32,
+              activeColor: const Color(0xFFEA580C),
+              selected: curSelectedCat,
+              options: cats
+                  .map((catName) => PosFilterOption<String>(
+                        value: catName,
+                        label: catName,
+                      ))
+                  .toList(),
+              onSelected: (v) => selectedCat.value = v,
             ),
             const SizedBox(height: 6),
             SizedBox(
@@ -964,7 +1080,18 @@ class TablesKotScreenController extends GetxController {
             ],
             const SizedBox(height: 8),
             FilledButton.icon(
-              onPressed: selectedMap.isEmpty || isBusy
+              onPressed: selectedMap.isEmpty ||
+                      isBusy ||
+                      (selectedKot == null &&
+                          ((int.tryParse(curGuestTxt.trim()) ?? 2) < 1 ||
+                              (int.tryParse(curGuestTxt.trim()) ?? 2) >
+                                  (liveTable.capacity +
+                                      mergedTableIds.fold<int>(0, (sum, id) {
+                                        final match = tables.where((x) => x.id == id);
+                                        return sum + (match.isEmpty ? 0 : match.first.capacity);
+                                      }) -
+                                      sheetRunningKots.fold<int>(
+                                          0, (s, k) => s + (k.guestCount ?? 1)))))
                   ? null
                   : () async {
                       busy.value = true;
@@ -981,6 +1108,7 @@ class TablesKotScreenController extends GetxController {
                         };
                       }).toList();
                       try {
+                        posApi.realtime.markLocalOrderFired();
                         if (selectedKot != null) {
                           await posApi.appendKotItems(
                             session,
@@ -992,12 +1120,14 @@ class TablesKotScreenController extends GetxController {
                           final cust = seatTxt.isNotEmpty
                               ? seatTxt
                               : '${table.tableName} · Seat ${String.fromCharCode(65 + sheetRunningKots.length.clamp(0, 25))}';
-                          await posApi.fireKot(session, {
+                          final created = await posApi.fireKot(session, {
                             'orderType': 'DINE_IN',
                             'channel': 'COUNTER',
                             'station': curStation,
                             'tableId': table.id,
                             'tableName': table.tableName,
+                            if (mergedTableIds.isNotEmpty)
+                              'mergedTableIds': mergedTableIds.toList(),
                             'customerName': cust,
                             if (phoneCtrl.text.trim().isNotEmpty)
                               'customerPhone': phoneCtrl.text.trim(),
@@ -1005,6 +1135,7 @@ class TablesKotScreenController extends GetxController {
                             if (noteCtrl.text.trim().isNotEmpty) 'notes': noteCtrl.text.trim(),
                             'items': items,
                           });
+                          _seenKotIds.add(created.id);
                         }
                         if (!ctx.mounted) return;
                         Navigator.pop(ctx);
@@ -1108,13 +1239,37 @@ class TablesKotScreen extends StatelessWidget {
       ),
       body: c.loading
           ? const Center(child: CircularProgressIndicator())
-          : c.error != null
-          ? Center(child: Text(c.error!))
           : RefreshIndicator(
               onRefresh: c.load,
               child: ListView(
                 padding: const EdgeInsets.all(14),
                 children: [
+                  if (c.error != null)
+                    Container(
+                      margin: const EdgeInsets.only(bottom: 10),
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFEE2E2),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: PosTheme.danger),
+                      ),
+                      child: Row(
+                        children: [
+                          const AppIcon(HugeIcons.strokeRoundedAlert02, color: PosTheme.danger, size: 18),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              c.error!,
+                              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12, color: PosTheme.danger),
+                            ),
+                          ),
+                          InkWell(
+                            onTap: () { c.error = null; c.update(); },
+                            child: const AppIcon(HugeIcons.strokeRoundedCancel01, color: PosTheme.danger, size: 18),
+                          ),
+                        ],
+                      ),
+                    ),
                   if (c.newOrderNotice != null)
                     Container(
                       margin: const EdgeInsets.only(bottom: 10),
@@ -1163,6 +1318,10 @@ class TablesKotScreen extends StatelessWidget {
                               ),
                             ),
                           ),
+                          InkWell(
+                            onTap: () { c.paidBanner = null; c.update(); },
+                            child: const AppIcon(HugeIcons.strokeRoundedCancel01, color: PosTheme.emerald, size: 18),
+                          ),
                         ],
                       ),
                     ),
@@ -1194,14 +1353,16 @@ class TablesKotScreen extends StatelessWidget {
                           const SizedBox(height: 8),
                           ...() {
                             final q = c.customerQuery.trim().toLowerCase();
+                            final seenPendingIds = <String>{};
                             final pending = <({DiningTableModel table, KitchenOrderModel kot})>[
                               for (final t in c.tables)
                                 for (final k in t.runningOrders)
-                                  if (q.isEmpty ||
-                                      k.customerName.toLowerCase().contains(q) ||
-                                      (k.customerPhone ?? '').toLowerCase().contains(q) ||
-                                      t.tableName.toLowerCase().contains(q) ||
-                                      k.kotNo.toLowerCase().contains(q))
+                                  if (seenPendingIds.add(k.id) &&
+                                      (q.isEmpty ||
+                                          k.customerName.toLowerCase().contains(q) ||
+                                          (k.customerPhone ?? '').toLowerCase().contains(q) ||
+                                          (k.tableName ?? t.tableName).toLowerCase().contains(q) ||
+                                          k.kotNo.toLowerCase().contains(q)))
                                     (table: t, kot: k),
                             ];
                             return pending.map((pair) {
@@ -1222,7 +1383,7 @@ class TablesKotScreen extends StatelessWidget {
                                       children: [
                                         Expanded(
                                           child: Text(
-                                            '${k.customerName} · ${t.tableName} (${k.kotNo})',
+                                            '${k.customerName} · ${k.tableName ?? t.tableName} (${k.kotNo})',
                                             style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 12.5),
                                           ),
                                         ),
@@ -1252,10 +1413,10 @@ class TablesKotScreen extends StatelessWidget {
                                                 padding: const EdgeInsets.symmetric(vertical: 6),
                                                 minimumSize: Size.zero,
                                               ),
-                                              onPressed: c.settling
+                                              onPressed: c.settlingKotId == k.id
                                                   ? null
                                                   : () async {
-                                                      { c.settling = true; c.update(); }
+                                                      { c.settlingKotId = k.id; c.update(); }
                                                       try {
                                                         final inv = await posApi.createInvoice(
                                                           session,
@@ -1263,7 +1424,7 @@ class TablesKotScreen extends StatelessWidget {
                                                             'docType': 'TAX_INVOICE',
                                                             'orderType': 'DINE_IN',
                                                             'tableId': t.id,
-                                                            'tableName': t.tableName,
+                                                            'tableName': k.tableName ?? t.tableName,
                                                             'kotId': k.id,
                                                             'kotNo': k.kotNo,
                                                             'customerName': k.customerName,
@@ -1285,11 +1446,6 @@ class TablesKotScreen extends StatelessWidget {
                                                           },
                                                         );
                                                         if (c.isClosed) return;
-                                                        {
-                                                          c.paidBanner =
-                                                              'Payment Done ($pm) · ${k.customerName} -> Bill ${inv.invoiceNo}';
-                                                          c.update();
-                                                        }
                                                         c.load();
                                                         if (!context.mounted) return;
                                                         ReceiptSheet.show(
@@ -1300,7 +1456,7 @@ class TablesKotScreen extends StatelessWidget {
                                                       } on PosApiException catch (e) {
                                                         AppToast.show(e.message);
                                                       } finally {
-                                                        if (!c.isClosed) { c.settling = false; c.update(); }
+                                                        if (!c.isClosed) { c.settlingKotId = null; c.update(); }
                                                       }
                                                     },
                                               child: Text(
@@ -1321,46 +1477,16 @@ class TablesKotScreen extends StatelessWidget {
                       ),
                     ),
                   ],
-                  Row(
-                    children: [
-                      Expanded(
-                        child: ChoiceChip(
-                          label: Center(
-                            child: Text(
-                              'Floor Tables (${c.tables.length})',
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w800,
-                                color: c.viewTab == 0 ? Colors.white : PosTheme.ink,
-                              ),
-                            ),
-                          ),
-                          selected: c.viewTab == 0,
-                          selectedColor: PosTheme.ink,
-                          checkmarkColor: Colors.white,
-                          onSelected: (_) { c.viewTab = 0; c.update(); },
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: ChoiceChip(
-                          label: Center(
-                            child: Text(
-                              'Customers & Bills (${c.tables.fold<int>(0, (s, t) => s + t.runningOrders.length) + c.tableBills.length})',
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w800,
-                                color: c.viewTab == 1 ? Colors.white : PosTheme.ink,
-                              ),
-                            ),
-                          ),
-                          selected: c.viewTab == 1,
-                          selectedColor: PosTheme.emerald,
-                          checkmarkColor: Colors.white,
-                          onSelected: (_) { c.viewTab = 1; c.update(); },
-                        ),
-                      ),
+                  PosSegmentedTabs(
+                    labels: [
+                      'Floor Tables (${c.tables.length})',
+                      'Bills (${c.tables.fold<int>(0, (s, t) => s + t.runningOrders.length) + c.tableBills.length})',
                     ],
+                    selectedIndex: c.viewTab,
+                    onSelected: (i) {
+                      c.viewTab = i;
+                      c.update();
+                    },
                   ),
                   const SizedBox(height: 10),
                   if (c.viewTab == 1) ...[
@@ -1373,35 +1499,39 @@ class TablesKotScreen extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(height: 8),
-                    SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Row(
-                        children: ['ALL', ...c.tables.map((t) => t.tableName)].map((tn) {
-                          final active = c.tableFilter == tn;
-                          return Padding(
-                            padding: const EdgeInsets.only(right: 6),
-                            child: ChoiceChip(
-                              visualDensity: VisualDensity.compact,
-                              label: Text(tn == 'ALL' ? 'All Tables' : tn, style: const TextStyle(fontSize: 11)),
-                              selected: active,
-                              onSelected: (_) { c.tableFilter = tn; c.update(); },
-                            ),
-                          );
-                        }).toList(),
-                      ),
+                    PosFilterBar<String>(
+                      height: 32,
+                      activeColor: PosTheme.ink,
+                      selected: c.tableFilter,
+                      options: [
+                        const PosFilterOption<String>(value: 'ALL', label: 'All Tables'),
+                        ...c.tables.map((t) => PosFilterOption<String>(
+                              value: t.tableName,
+                              label: t.tableName,
+                              dotColor: t.runningOrders.isNotEmpty
+                                  ? PosTheme.amber
+                                  : PosTheme.emerald,
+                            )),
+                      ],
+                      onSelected: (tn) {
+                        c.tableFilter = tn;
+                        c.update();
+                      },
                     ),
                     const SizedBox(height: 10),
                     ...() {
                       final q = c.customerQuery.trim().toLowerCase();
+                      final seenActiveIds = <String>{};
                       final activeRows = <({DiningTableModel table, KitchenOrderModel kot})>[
                         for (final t in c.tables)
                           if (c.tableFilter == 'ALL' || t.tableName == c.tableFilter)
                             for (final k in t.runningOrders)
-                              if (q.isEmpty ||
-                                  k.customerName.toLowerCase().contains(q) ||
-                                  (k.customerPhone ?? '').toLowerCase().contains(q) ||
-                                  t.tableName.toLowerCase().contains(q) ||
-                                  k.kotNo.toLowerCase().contains(q))
+                              if (seenActiveIds.add(k.id) &&
+                                  (q.isEmpty ||
+                                      k.customerName.toLowerCase().contains(q) ||
+                                      (k.customerPhone ?? '').toLowerCase().contains(q) ||
+                                      (k.tableName ?? t.tableName).toLowerCase().contains(q) ||
+                                      k.kotNo.toLowerCase().contains(q)))
                                 (table: t, kot: k),
                       ];
                       final paidRows = c.tableBills.where((b) {
@@ -1499,10 +1629,10 @@ class TablesKotScreen extends StatelessWidget {
                                                     padding: const EdgeInsets.symmetric(vertical: 6),
                                                     minimumSize: Size.zero,
                                                   ),
-                                                  onPressed: c.settling
+                                                  onPressed: c.settlingKotId == k.id
                                                       ? null
                                                       : () async {
-                                                          { c.settling = true; c.update(); }
+                                                          { c.settlingKotId = k.id; c.update(); }
                                                           try {
                                                             final inv = await posApi.createInvoice(
                                                               session,
@@ -1510,7 +1640,7 @@ class TablesKotScreen extends StatelessWidget {
                                                                 'docType': 'TAX_INVOICE',
                                                                 'orderType': 'DINE_IN',
                                                                 'tableId': t.id,
-                                                                'tableName': t.tableName,
+                                                                'tableName': k.tableName ?? t.tableName,
                                                                 'kotId': k.id,
                                                                 'kotNo': k.kotNo,
                                                                 'customerName': k.customerName,
@@ -1533,11 +1663,6 @@ class TablesKotScreen extends StatelessWidget {
                                                               },
                                                             );
                                                             if (c.isClosed) return;
-                                                            {
-                                                              c.paidBanner =
-                                                                  'Payment Done ($pm) · ${k.customerName} (${t.tableName}) -> Bill ${inv.invoiceNo}';
-                                                              c.update();
-                                                            }
                                                             c.load();
                                                             if (!context.mounted) return;
                                                             ReceiptSheet.show(
@@ -1548,7 +1673,7 @@ class TablesKotScreen extends StatelessWidget {
                                                           } on PosApiException catch (e) {
                                                             AppToast.show(e.message);
                                                           } finally {
-                                                            if (!c.isClosed) { c.settling = false; c.update(); }
+                                                            if (!c.isClosed) { c.settlingKotId = null; c.update(); }
                                                           }
                                                         },
                                                   child: Text(pm, style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800)),
@@ -1627,28 +1752,35 @@ class TablesKotScreen extends StatelessWidget {
                     children: [
                       Expanded(
                         child: Text(
-                          '${c.tables.length} Tables · $runningCount Running',
-                          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+                          '${c.tables.length} tables  ·  $runningCount running',
+                          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: PosTheme.ink),
                         ),
                       ),
+                      _FloorLegend(color: const Color(0xFF0F766E), label: 'Vacant'),
+                      const SizedBox(width: 8),
+                      _FloorLegend(color: const Color(0xFFD97706), label: 'Running'),
+                      const SizedBox(width: 8),
+                      _FloorLegend(color: PosTheme.emerald, label: 'Ready'),
                     ],
                   ),
                   const SizedBox(height: 8),
-                  SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
-                      children: areas.map((a) {
-                        final active = c.areaFilter == a;
-                        return Padding(
-                          padding: const EdgeInsets.only(right: 6),
-                          child: ChoiceChip(
-                            label: Text(a == 'ALL' ? 'All Areas' : a),
-                            selected: active,
-                            onSelected: (_) { c.areaFilter = a; c.update(); },
-                          ),
-                        );
-                      }).toList(),
-                    ),
+                  PosFilterBar<String>(
+                    height: 34,
+                    activeColor: PosTheme.ink,
+                    selected: c.areaFilter,
+                    options: areas
+                        .map((a) => PosFilterOption<String>(
+                              value: a,
+                              label: a == 'ALL' ? 'All Areas' : a,
+                              count: a == 'ALL'
+                                  ? c.tables.length
+                                  : c.tables.where((t) => t.areaName == a).length,
+                            ))
+                        .toList(),
+                    onSelected: (a) {
+                      c.areaFilter = a;
+                      c.update();
+                    },
                   ),
                   const SizedBox(height: 12),
                   GridView.builder(
@@ -1658,99 +1790,17 @@ class TablesKotScreen extends StatelessWidget {
                       crossAxisCount: 2,
                       mainAxisSpacing: 10,
                       crossAxisSpacing: 10,
-                      childAspectRatio: 1.28,
+                      childAspectRatio: 0.74,
                     ),
                     itemCount: filtered.length,
                     itemBuilder: (_, i) {
                       final t = filtered[i];
-                      final kots = t.runningOrders;
-                      final isBusy = t.status != 'VACANT' || kots.isNotEmpty;
-                      return InkWell(
-                        borderRadius: BorderRadius.circular(16),
+                      return HospitalityTableCard(
+                        table: t,
                         onTap: () => c.openTableActionSheet(context, t),
-                        child: Container(
-                          padding: const EdgeInsets.all(12),
-                          decoration: BoxDecoration(
-                            color: isBusy ? PosTheme.amberSoft : Colors.white,
-                            borderRadius: BorderRadius.circular(16),
-                            border: Border.all(
-                              color: isBusy ? PosTheme.amber : PosTheme.border,
-                              width: isBusy ? 1.6 : 1,
-                            ),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Row(
-                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                children: [
-                                  Expanded(
-                                    child: Text(
-                                      t.tableName,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        fontSize: 18,
-                                        fontWeight: FontWeight.w900,
-                                        color: PosTheme.ink,
-                                      ),
-                                    ),
-                                  ),
-                                  if (session.canBill)
-                                    InkWell(
-                                      onTap: () => c.openCreateTableSheet(context, editing: t),
-                                      child: const Padding(
-                                        padding: EdgeInsets.only(right: 4),
-                                        child: AppIcon(HugeIcons.strokeRoundedEdit02, size: 15, color: PosTheme.slate),
-                                      ),
-                                    ),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                                    decoration: BoxDecoration(
-                                      color: isBusy ? PosTheme.amber : PosTheme.emeraldSoft,
-                                      borderRadius: BorderRadius.circular(99),
-                                    ),
-                                    child: Text(
-                                      isBusy
-                                          ? (kots.length > 1
-                                              ? '${kots.length} SEATS'
-                                              : 'RUNNING')
-                                          : 'VACANT',
-                                      style: TextStyle(
-                                        fontSize: 10,
-                                        fontWeight: FontWeight.w800,
-                                        color: isBusy ? Colors.white : PosTheme.emerald,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              Text(
-                                '${t.areaName} · ${t.capacity} seats',
-                                style: const TextStyle(fontSize: 11, color: PosTheme.muted),
-                              ),
-                              if (kots.isNotEmpty)
-                                Text(
-                                  kots.length > 1
-                                      ? '${kots.map((k) => k.customerName).join(", ")} · ${formatInr(t.combinedRunningTotal)}'
-                                      : '${kots.first.customerName} · ${formatInr(kots.first.totalAmount)}',
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    fontSize: 11.5,
-                                    fontWeight: FontWeight.w800,
-                                    color: PosTheme.ink,
-                                  ),
-                                )
-                              else
-                                const Text(
-                                  'Tap to punch KOT',
-                                  style: TextStyle(fontSize: 11, color: PosTheme.primary),
-                                ),
-                            ],
-                          ),
-                        ),
+                        onEdit: session.canBill
+                            ? () => c.openCreateTableSheet(context, editing: t)
+                            : null,
                       );
                     },
                   ),
@@ -1758,6 +1808,36 @@ class TablesKotScreen extends StatelessWidget {
                 ],
               ),
             ),
+    );
+  }
+}
+
+class _FloorLegend extends StatelessWidget {
+  const _FloorLegend({required this.color, required this.label});
+
+  final Color color;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 7,
+          height: 7,
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+        ),
+        const SizedBox(width: 4),
+        Text(
+          label,
+          style: const TextStyle(
+            fontSize: 10,
+            fontWeight: FontWeight.w700,
+            color: PosTheme.muted,
+          ),
+        ),
+      ],
     );
   }
 }

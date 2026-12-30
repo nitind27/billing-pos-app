@@ -242,13 +242,31 @@ class SyncCenterScreen extends StatelessWidget {
                             : const Color(0xFF6EE7B7),
                       ),
                     ),
-                    child: Text(
-                      c.statusBanner ?? cfg.lastError ?? '',
-                      style: const TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: PosTheme.ink,
-                      ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            c.statusBanner ?? cfg.lastError ?? '',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: PosTheme.ink,
+                            ),
+                          ),
+                        ),
+                        if (c.statusBanner != null)
+                          InkWell(
+                            onTap: () {
+                              c.statusBanner = null;
+                              c.update();
+                            },
+                            child: const AppIcon(
+                              HugeIcons.strokeRoundedCancel01,
+                              size: 16,
+                              color: PosTheme.slate,
+                            ),
+                          ),
+                      ],
                     ),
                   ),
                 ],

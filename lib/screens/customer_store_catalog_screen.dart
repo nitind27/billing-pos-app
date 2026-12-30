@@ -9,6 +9,7 @@ import '../services/pos_api.dart';
 import '../theme/pos_theme.dart';
 import '../utils/app_toast.dart';
 import '../widgets/app_icon.dart';
+import '../widgets/pos_filter_bar.dart';
 import '../widgets/pos_form_sheet.dart';
 import '../widgets/product_thumbnail.dart';
 
@@ -359,38 +360,16 @@ class CustomerStoreCatalogScreen extends StatelessWidget {
               ),
             ),
             if (c.categories.isNotEmpty)
-              SizedBox(
-                height: 42,
-                child: ListView(
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.symmetric(horizontal: 14),
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.only(right: 6),
-                      child: ChoiceChip(
-                        label: const Text(
-                          'All',
-                          style: TextStyle(fontSize: 11.5),
-                        ),
-                        selected: c.selectedCat == 'ALL',
-                        onSelected: (_) => c.setCategory('ALL'),
-                      ),
-                    ),
-                    ...c.categories.map(
-                      (cat) => Padding(
-                        padding: const EdgeInsets.only(right: 6),
-                        child: ChoiceChip(
-                          label: Text(
-                            cat,
-                            style: const TextStyle(fontSize: 11.5),
-                          ),
-                          selected: c.selectedCat == cat,
-                          onSelected: (_) => c.setCategory(cat),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
+              PosFilterBar<String>(
+                height: 34,
+                activeColor: PosTheme.primary,
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                selected: c.selectedCat,
+                options: [
+                  const PosFilterOption<String>(value: 'ALL', label: 'All'),
+                  ...c.categories.map((cat) => PosFilterOption<String>(value: cat, label: cat)),
+                ],
+                onSelected: c.setCategory,
               ),
             const SizedBox(height: 6),
             Expanded(

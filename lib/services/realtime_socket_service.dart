@@ -12,6 +12,13 @@ class StoreRealtimeEvent {
     required this.action,
     this.title,
     this.summary,
+    this.kitchenTitle,
+    this.kitchenSummary,
+    this.actorUserId,
+    this.actorName,
+    this.actorRole,
+    this.targetRoles,
+    this.suppressToast = false,
     this.entityId,
   });
 
@@ -19,14 +26,31 @@ class StoreRealtimeEvent {
   final String action;
   final String? title;
   final String? summary;
+  final String? kitchenTitle;
+  final String? kitchenSummary;
+  final String? actorUserId;
+  final String? actorName;
+  final String? actorRole;
+  final List<String>? targetRoles;
+  final bool suppressToast;
   final String? entityId;
 
   factory StoreRealtimeEvent.fromJson(Map<String, dynamic> json) {
+    final rawRoles = json['targetRoles'];
     return StoreRealtimeEvent(
       type: (json['type'] ?? 'sync').toString(),
       action: (json['action'] ?? 'UPDATED').toString(),
       title: json['title']?.toString(),
       summary: json['summary']?.toString(),
+      kitchenTitle: json['kitchenTitle']?.toString(),
+      kitchenSummary: json['kitchenSummary']?.toString(),
+      actorUserId: json['actorUserId']?.toString(),
+      actorName: json['actorName']?.toString(),
+      actorRole: json['actorRole']?.toString(),
+      targetRoles: rawRoles is List
+          ? rawRoles.map((e) => e.toString().toUpperCase()).toList()
+          : null,
+      suppressToast: json['suppressToast'] == true,
       entityId: json['entityId']?.toString(),
     );
   }
@@ -40,6 +64,18 @@ class RealtimeSocketService extends ChangeNotifier {
 
   bool _connected = false;
   bool get connected => _connected;
+
+  DateTime? _lastLocalOrderFiredAt;
+
+  void markLocalOrderFired() {
+    _lastLocalOrderFiredAt = DateTime.now();
+  }
+
+  bool get isRecentlySelfFired {
+    final t = _lastLocalOrderFiredAt;
+    if (t == null) return false;
+    return DateTime.now().difference(t).inSeconds < 7;
+  }
 
   int _generation = 0;
   http.Client? _activeClient;

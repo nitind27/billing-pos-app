@@ -16,6 +16,7 @@ import '../services/pos_api.dart';
 import '../theme/pos_theme.dart';
 import '../utils/app_toast.dart';
 import '../widgets/app_icon.dart';
+import '../widgets/pos_filter_bar.dart';
 
 class TodayMenuController extends GetxController
     with GetSingleTickerProviderStateMixin {
@@ -229,8 +230,8 @@ class TodayMenuController extends GetxController
               pw.BarcodeWidget(
                 barcode: pw.Barcode.qrCode(),
                 data: fixedMenuUrl,
-                width: 200,
-                height: 200,
+                width: 340,
+                height: 340,
               ),
               pw.SizedBox(height: 14),
               pw.Text(
@@ -364,50 +365,13 @@ class TodayMenuScreen extends StatelessWidget {
                                 ),
                               ),
                               const SizedBox(height: 8),
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: ChoiceChip(
-                                      selected: c.mode == 'SELECTED',
-                                      selectedColor: PosTheme.primary,
-                                      checkmarkColor: Colors.white,
-                                      label: Center(
-                                        child: Text(
-                                          'Selected (${c.selectedIds.length})',
-                                          style: TextStyle(
-                                            fontSize: 11.5,
-                                            fontWeight: FontWeight.w800,
-                                            color: c.mode == 'SELECTED'
-                                                ? Colors.white
-                                                : PosTheme.ink,
-                                          ),
-                                        ),
-                                      ),
-                                      onSelected: (_) => c.setMode('SELECTED'),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: ChoiceChip(
-                                      selected: c.mode == 'ALL',
-                                      selectedColor: PosTheme.ink,
-                                      checkmarkColor: Colors.white,
-                                      label: Center(
-                                        child: Text(
-                                          'Full Menu (${c.products.length})',
-                                          style: TextStyle(
-                                            fontSize: 11.5,
-                                            fontWeight: FontWeight.w800,
-                                            color: c.mode == 'ALL'
-                                                ? Colors.white
-                                                : PosTheme.ink,
-                                          ),
-                                        ),
-                                      ),
-                                      onSelected: (_) => c.setMode('ALL'),
-                                    ),
-                                  ),
+                              PosSegmentedTabs(
+                                labels: [
+                                  'Selected (${c.selectedIds.length})',
+                                  'Full Menu (${c.products.length})',
                                 ],
+                                selectedIndex: c.mode == 'SELECTED' ? 0 : 1,
+                                onSelected: (i) => c.setMode(i == 0 ? 'SELECTED' : 'ALL'),
                               ),
                               const SizedBox(height: 8),
                               Row(
@@ -438,22 +402,14 @@ class TodayMenuScreen extends StatelessWidget {
                                 ],
                               ),
                               const SizedBox(height: 6),
-                              SizedBox(
+                              PosFilterBar<String>(
                                 height: 32,
-                                child: ListView.separated(
-                                  scrollDirection: Axis.horizontal,
-                                  itemCount: cats.length,
-                                  separatorBuilder: (_, _) => const SizedBox(width: 6),
-                                  itemBuilder: (_, i) {
-                                    final cat = cats[i];
-                                    return ChoiceChip(
-                                      visualDensity: VisualDensity.compact,
-                                      selected: c.catFilter == cat,
-                                      label: Text(cat, style: const TextStyle(fontSize: 11)),
-                                      onSelected: (_) => c.setCatFilter(cat),
-                                    );
-                                  },
-                                ),
+                                activeColor: PosTheme.primary,
+                                selected: c.catFilter,
+                                options: cats
+                                    .map((cat) => PosFilterOption<String>(value: cat, label: cat))
+                                    .toList(),
+                                onSelected: c.setCatFilter,
                               ),
                             ],
                           ),
@@ -570,10 +526,43 @@ class TodayMenuScreen extends StatelessWidget {
                                   borderRadius: BorderRadius.circular(14),
                                   border: Border.all(color: PosTheme.border),
                                 ),
-                                child: QrImageView(
-                                  data: c.fixedMenuUrl,
-                                  size: 200,
-                                  backgroundColor: Colors.white,
+                                child: LayoutBuilder(
+                                  builder: (context, box) {
+                                    final qrSize = (box.maxWidth - 8).clamp(260.0, 340.0);
+                                    return InkWell(
+                                      onTap: () {
+                                        showDialog<void>(
+                                          context: context,
+                                          builder: (dctx) => Dialog(
+                                            insetPadding: const EdgeInsets.all(16),
+                                            child: Padding(
+                                              padding: const EdgeInsets.all(18),
+                                              child: Column(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  QrImageView(
+                                                    data: c.fixedMenuUrl,
+                                                    size: MediaQuery.of(dctx).size.width - 72,
+                                                    backgroundColor: Colors.white,
+                                                  ),
+                                                  const SizedBox(height: 10),
+                                                  const Text(
+                                                    'Phone thoda door rakh kar scan karein',
+                                                    style: TextStyle(fontWeight: FontWeight.w700),
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                          ),
+                                        );
+                                      },
+                                      child: QrImageView(
+                                        data: c.fixedMenuUrl,
+                                        size: qrSize,
+                                        backgroundColor: Colors.white,
+                                      ),
+                                    );
+                                  },
                                 ),
                               ),
                               const SizedBox(height: 10),

@@ -11,6 +11,7 @@ import '../services/realtime_socket_service.dart';
 import '../theme/pos_theme.dart';
 import '../utils/app_toast.dart';
 import '../widgets/app_icon.dart';
+import '../widgets/pos_filter_bar.dart';
 import '../widgets/pos_form_sheet.dart';
 import '../widgets/product_thumbnail.dart';
 import 'receipt_sheet.dart';
@@ -111,16 +112,15 @@ class SwiggyZomatoController extends GetxController {
       update();
     }
     try {
-      final results = await Future.wait([
-        posApi.fetchKots(session),
-        if (!silent || catalog.isEmpty)
-          posApi.fetchProducts(session, limit: 250).then((r) => r.products)
-        else
-          Future.value(catalog),
-      ]);
+      orders = await posApi.fetchKots(session);
+      if (!silent || catalog.isEmpty) {
+        try {
+          catalog = (await posApi.fetchProducts(session, limit: 250)).products;
+        } catch (_) {
+          // Orders can still show even if menu catalog fails to load.
+        }
+      }
       if (isClosed) return;
-      orders = results[0] as List<KitchenOrderModel>;
-      catalog = results[1] as List<PosProduct>;
       update();
     } on PosApiException catch (e) {
       if (!isClosed && !silent) {
@@ -365,17 +365,19 @@ class SwiggyZomatoController extends GetxController {
                   : () async {
                       final prodById = {for (final p in catalog) p.id: p};
                       try {
-                        await posApi.fireKot(session, {
+                        final payload = <String, dynamic>{
                           'channel': channel.value,
-                          'orderType':
-                              channel.value == 'TAKEAWAY' ? 'TAKEAWAY' : 'DELIVERY',
+                          'orderType': channel.value,
                           'customerName': nameCtrl.text.trim().isEmpty
                               ? '${channel.value} Customer'
                               : nameCtrl.text.trim(),
                           if (phoneCtrl.text.trim().isNotEmpty)
                             'customerPhone': phoneCtrl.text.trim(),
-                          if (extOrderCtrl.text.trim().isNotEmpty)
-                            'notes': '${channel.value} Ref: ${extOrderCtrl.text.trim()}',
+                          'notes': [
+                            '${channel.value} online order',
+                            if (extOrderCtrl.text.trim().isNotEmpty)
+                              'Ref: ${extOrderCtrl.text.trim()}',
+                          ].join(' · '),
                           'items': selectedMap.entries.map((e) {
                             final p = prodById[e.key]!;
                             return {
@@ -386,8 +388,17 @@ class SwiggyZomatoController extends GetxController {
                               'unitPrice': p.sellingPrice,
                             };
                           }).toList(),
-                        });
+                        };
+                        try {
+                          await posApi.fireKot(session, {
+                            ...payload,
+                            'tableName': channel.value,
+                          });
+                        } on PosApiException {
+                          await posApi.fireKot(session, payload);
+                        }
                         if (ctx.mounted) Navigator.pop(ctx);
+                        AppToast.success('${channel.value} order kitchen me bhej diya ✓');
                         load();
                       } on PosApiException catch (e) {
                         if (!isClosed) {
@@ -435,15 +446,20 @@ class SwiggyZomatoScreen extends StatelessWidget {
         onStoreUpdated: onStoreUpdated,
       ),
       builder: (c) {
-        final onlineOrders = c.orders
-            .where((o) =>
-                o.channel == 'SWIGGY' ||
-                o.channel == 'ZOMATO' ||
-                o.channel == 'WHATSAPP' ||
-                o.channel == 'DIRECT' ||
-                o.channel == 'APP' ||
-                (o.tableId == null && o.tableName == null))
-            .toList();
+        final onlineOrders = c.orders.where((o) {
+          final ch = o.channel.toUpperCase();
+          if (ch == 'SWIGGY' ||
+              ch == 'ZOMATO' ||
+              ch == 'WHATSAPP' ||
+              ch == 'DIRECT' ||
+              ch == 'APP' ||
+              ch == 'ONLINE' ||
+              ch == 'DELIVERY') {
+            return true;
+          }
+          final table = (o.tableName ?? '').toUpperCase();
+          return table == 'SWIGGY' || table == 'ZOMATO' || table == 'WHATSAPP';
+        }).where((o) => o.status != 'CANCELLED').toList();
 
         final shown = c.channelFilter == 'ALL'
             ? onlineOrders
@@ -539,28 +555,19 @@ class SwiggyZomatoScreen extends StatelessWidget {
                               ],
                             ),
                             const SizedBox(height: 12),
-                            SingleChildScrollView(
-                              scrollDirection: Axis.horizontal,
-                              child: Row(
-                                children: ['ALL', 'SWIGGY', 'ZOMATO', 'WHATSAPP', 'DIRECT', 'APP']
-                                    .map(
-                                      (ch) => Padding(
-                                        padding: const EdgeInsets.only(right: 6),
-                                        child: ChoiceChip(
-                                          label: Text(
-                                            ch,
-                                            style: const TextStyle(
-                                              fontSize: 11,
-                                              fontWeight: FontWeight.w700,
-                                            ),
-                                          ),
-                                          selected: c.channelFilter == ch,
-                                          onSelected: (_) => c.setChannelFilter(ch),
-                                        ),
-                                      ),
-                                    )
-                                    .toList(),
-                              ),
+                            PosFilterBar<String>(
+                              height: 32,
+                              activeColor: const Color(0xFFEA580C),
+                              selected: c.channelFilter,
+                              options: const [
+                                PosFilterOption<String>(value: 'ALL', label: 'All Channels'),
+                                PosFilterOption<String>(value: 'SWIGGY', label: 'Swiggy'),
+                                PosFilterOption<String>(value: 'ZOMATO', label: 'Zomato'),
+                                PosFilterOption<String>(value: 'WHATSAPP', label: 'WhatsApp'),
+                                PosFilterOption<String>(value: 'DIRECT', label: 'Direct'),
+                                PosFilterOption<String>(value: 'APP', label: 'Customer App'),
+                              ],
+                              onSelected: c.setChannelFilter,
                             ),
                             const SizedBox(height: 10),
                             if (shown.isEmpty)

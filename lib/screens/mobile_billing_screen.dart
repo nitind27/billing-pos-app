@@ -18,6 +18,7 @@ import 'return_exchange_screen.dart';
 import '../utils/app_toast.dart';
 import 'package:hugeicons/hugeicons.dart';
 import '../widgets/app_icon.dart';
+import '../widgets/pos_filter_bar.dart';
 
 class MobileBillingScreenController extends GetxController {
   MobileBillingScreenController({
@@ -1293,12 +1294,14 @@ class MobileBillingScreen extends StatelessWidget {
 
   Widget _buildContent(BuildContext context, MobileBillingScreenController c) {
     final isHosp = VerticalCategoryPreset.forStore(session.store).isHospitality;
-    return Column(
+    return Stack(
       children: [
-        // Top Search + Barcode Scan + Hold
+        Column(
+      children: [
+        // Compact search + actions
         Container(
           color: Colors.white,
-          padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
           child: Column(
             children: [
               Row(
@@ -1313,10 +1316,10 @@ class MobileBillingScreen extends StatelessWidget {
                         hintText: isHosp
                             ? 'Search dish, Fixed Thali, shortcode...'
                             : 'Search item, barcode, SKU...',
-                        prefixIcon: const AppIcon(HugeIcons.strokeRoundedSearch01, size: 20),
+                        prefixIcon: const AppIcon(HugeIcons.strokeRoundedSearch01, size: 18),
                         suffixIcon: c.searchController.text.isNotEmpty
                             ? IconButton(
-                                icon: const AppIcon(HugeIcons.strokeRoundedCancel01, size: 18),
+                                icon: const AppIcon(HugeIcons.strokeRoundedCancel01, size: 16),
                                 onPressed: () {
                                   c.searchController.clear();
                                   c.loadProducts();
@@ -1325,11 +1328,15 @@ class MobileBillingScreen extends StatelessWidget {
                             : null,
                         isDense: true,
                         filled: true,
-                        fillColor: PosTheme.bg,
-                        contentPadding: const EdgeInsets.symmetric(vertical: 10),
+                        fillColor: const Color(0xFFF8FAFC),
+                        contentPadding: const EdgeInsets.symmetric(vertical: 8, horizontal: 8),
                         border: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(12),
-                          borderSide: const BorderSide(color: PosTheme.border),
+                          borderSide: const BorderSide(color: Color(0xFFE8EDF3)),
+                        ),
+                        enabledBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          borderSide: const BorderSide(color: Color(0xFFE8EDF3)),
                         ),
                       ),
                     ),
@@ -1452,7 +1459,7 @@ class MobileBillingScreen extends StatelessWidget {
               if (c.searchSuggestions.isNotEmpty) ...[
                 const SizedBox(height: 6),
                 SizedBox(
-                  height: 52,
+                  height: 48,
                   child: ListView.separated(
                     scrollDirection: Axis.horizontal,
                     itemCount: c.searchSuggestions.length,
@@ -1518,58 +1525,35 @@ class MobileBillingScreen extends StatelessWidget {
                 ),
               ],
               const SizedBox(height: 8),
-              // Category Pills + Loose Item + Grid/List Switch
               Row(
                 children: [
                   Expanded(
-                    child: SizedBox(
-                      height: 42,
-                      child: ListView.separated(
-                        scrollDirection: Axis.horizontal,
-                        itemCount: c.categories.length,
-                        separatorBuilder: (_, _) => const SizedBox(width: 6),
-                        itemBuilder: (_, idx) {
-                          final cat = c.categories[idx];
-                          final active = c.selectedCategory == cat;
-                          return ChoiceChip(
-                            label: Text(
-                              cat,
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w700,
-                                color: active ? Colors.white : PosTheme.ink,
-                              ),
-                            ),
-                            selected: active,
-                            selectedColor: PosTheme.ink,
-                            checkmarkColor: Colors.white,
-                            backgroundColor: PosTheme.bg,
-                            side: BorderSide(
-                              color: active ? PosTheme.ink : PosTheme.border,
-                            ),
-                            padding: const EdgeInsets.symmetric(horizontal: 6),
-                            onSelected: (_) {
-                              c.selectedCategory = cat;
-                              c.update();
-                              c.loadProducts();
-                            },
-                          );
-                        },
-                      ),
+                    child: PosFilterBar<String>(
+                      pickerLabel: 'Select category',
+                      height: 34,
+                      activeColor: PosTheme.ink,
+                      selected: c.selectedCategory,
+                      options: c.categories
+                          .map((cat) => PosFilterOption<String>(
+                                value: cat,
+                                label: cat == 'ALL' ? 'All Items' : cat,
+                              ))
+                          .toList(),
+                      onSelected: (cat) {
+                        c.selectedCategory = cat;
+                        c.update();
+                        c.loadProducts();
+                      },
                     ),
                   ),
-                  const SizedBox(width: 6),
-                  ActionChip(
-                    avatar: const AppIcon(HugeIcons.strokeRoundedAdd01, size: 16, color: PosTheme.primary),
-                    label: const Text('Loose', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
-                    backgroundColor: PosTheme.emeraldSoft,
-                    side: const BorderSide(color: PosTheme.primarySoft),
-                    padding: EdgeInsets.zero,
-                    onPressed: () => c.openLooseItemDialog(context),
-                  ),
+                  const SizedBox(width: 4),
                   IconButton(
                     tooltip: c.listView ? 'Switch to Grid View' : 'Switch to List View',
                     visualDensity: VisualDensity.compact,
+                    style: IconButton.styleFrom(
+                      backgroundColor: const Color(0xFFF8FAFC),
+                      side: const BorderSide(color: Color(0xFFE8EDF3)),
+                    ),
                     icon: AppIcon(c.listView ? HugeIcons.strokeRoundedGridView : HugeIcons.strokeRoundedLeftToRightListBullet),
                     onPressed: () {
                       c.listView = !c.listView;
@@ -1646,7 +1630,7 @@ class MobileBillingScreen extends StatelessWidget {
                   )
                 : c.listView
                 ? ListView.separated(
-                    padding: const EdgeInsets.fromLTRB(12, 10, 12, 16),
+                    padding: const EdgeInsets.fromLTRB(12, 10, 12, 88),
                     itemCount: c.products.length,
                     separatorBuilder: (_, _) => const SizedBox(height: 8),
                     itemBuilder: (_, idx) {
@@ -1716,13 +1700,13 @@ class MobileBillingScreen extends StatelessWidget {
                 : LayoutBuilder(
                     builder: (context, constraints) {
                       final cols = constraints.maxWidth >= 600 ? 3 : 2;
-                      final ratio = constraints.maxWidth >= 600 ? 1.05 : 0.88;
+                      final ratio = constraints.maxWidth >= 600 ? 1.18 : 1.02;
                       return GridView.builder(
-                        padding: const EdgeInsets.fromLTRB(12, 10, 12, 16),
+                        padding: const EdgeInsets.fromLTRB(10, 8, 10, 72),
                         gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                           crossAxisCount: cols,
-                          mainAxisSpacing: 10,
-                          crossAxisSpacing: 10,
+                          mainAxisSpacing: 8,
+                          crossAxisSpacing: 8,
                           childAspectRatio: ratio,
                         ),
                     itemCount: c.products.length,
@@ -1738,10 +1722,10 @@ class MobileBillingScreen extends StatelessWidget {
                           onTap: atMax ? null : () => c.addToCart(p, 1),
                           borderRadius: BorderRadius.circular(16),
                           child: Container(
-                            padding: const EdgeInsets.all(11),
+                            padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
                             decoration: BoxDecoration(
                               color: Colors.white,
-                              borderRadius: BorderRadius.circular(16),
+                              borderRadius: BorderRadius.circular(14),
                               border: Border.all(
                                 color: qtyInCart > 0
                                     ? (atMax ? PosTheme.amber : PosTheme.primary)
@@ -1992,10 +1976,9 @@ class MobileBillingScreen extends StatelessWidget {
           ),
         ),
 
-        // Sticky Petpooja Bottom Cart Bar
         if (c.cart.isNotEmpty)
           Container(
-            padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
             decoration: BoxDecoration(
               color: PosTheme.ink,
               boxShadow: [
@@ -2077,6 +2060,43 @@ class MobileBillingScreen extends StatelessWidget {
               ],
             ),
           ),
+        ],
+        ),
+        Positioned(
+          right: 12,
+          bottom: c.cart.isNotEmpty ? 68 : 14,
+          child: Material(
+            color: PosTheme.ink,
+            elevation: 3,
+            borderRadius: BorderRadius.circular(14),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(14),
+              onTap: () => c.openLooseItemDialog(context),
+              child: const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    AppIcon(
+                      HugeIcons.strokeRoundedEdit02,
+                      size: 15,
+                      color: Colors.white,
+                    ),
+                    SizedBox(width: 6),
+                    Text(
+                      'Loose',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w800,
+                        fontSize: 12.5,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
       ],
     );
   }
@@ -3126,26 +3146,37 @@ class _CheckoutSheet extends StatelessWidget {
                       child: Column(
                         children: [
                           if (orderModes.length > 1)
-                            SingleChildScrollView(
-                              scrollDirection: Axis.horizontal,
-                              child: Row(
-                                children: orderModes
-                                    .map(
-                                      (m) => Padding(
-                                        padding: const EdgeInsets.only(right: 6),
-                                        child: ChoiceChip(
-                                          visualDensity: VisualDensity.compact,
-                                          label: Text(m, style: const TextStyle(fontSize: 10.5)),
-                                          selected: c.orderType == m,
-                                          onSelected: (_) {
-                                            c.orderType = m;
-                                            c.update();
-                                          },
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              children: [
+                                for (final m in orderModes)
+                                  InkWell(
+                                    borderRadius: BorderRadius.circular(10),
+                                    onTap: () {
+                                      c.orderType = m;
+                                      c.update();
+                                    },
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+                                      decoration: BoxDecoration(
+                                        color: c.orderType == m ? PosTheme.ink : const Color(0xFFF8FAFC),
+                                        borderRadius: BorderRadius.circular(10),
+                                        border: Border.all(
+                                          color: c.orderType == m ? PosTheme.ink : PosTheme.border,
                                         ),
                                       ),
-                                    )
-                                    .toList(),
-                              ),
+                                      child: Text(
+                                        m.replaceAll('_', ' '),
+                                        style: TextStyle(
+                                          fontSize: 10.5,
+                                          fontWeight: FontWeight.w800,
+                                          color: c.orderType == m ? Colors.white : PosTheme.ink,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                              ],
                             ),
                           if (c.orderType == 'DINE_IN' && feat.enableTablesKot) ...[
                             const SizedBox(height: 8),

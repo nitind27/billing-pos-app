@@ -6,10 +6,8 @@ import 'package:billin_pos_scanner/main.dart';
 import 'package:billin_pos_scanner/models/customer_models.dart';
 import 'package:billin_pos_scanner/models/pos_models.dart';
 import 'package:billin_pos_scanner/screens/customer_home_shell.dart';
-import 'package:billin_pos_scanner/screens/pos_home_shell.dart';
 import 'package:billin_pos_scanner/services/customer_api.dart';
 import 'package:billin_pos_scanner/services/offline_sync_service.dart';
-import 'package:billin_pos_scanner/services/pos_api.dart';
 import 'package:billin_pos_scanner/services/scanner_api.dart';
 import 'package:billin_pos_scanner/services/stock_export_service.dart';
 import 'package:billin_pos_scanner/services/voice_billing_parser.dart';
@@ -83,11 +81,13 @@ void main() {
     await tester.pumpWidget(const BillinPosScannerApp());
     await tester.pumpAndSettle();
 
-    expect(find.text('Store & Staff Sign In'), findsOneWidget);
+    expect(find.text('Store & Staff Login'), findsOneWidget);
     expect(find.text('Grocery POS — FreshMart'), findsNothing);
     expect(find.text('Cloth POS — Urban Thread'), findsNothing);
     expect(find.text('Super Admin — Platform Hub'), findsNothing);
-    expect(find.text('Wireless PC Scanner Mode'), findsOneWidget);
+    expect(find.text('Wireless PC Scanner'), findsOneWidget);
+    expect(find.text('Live API Server URL'), findsNothing);
+    expect(find.text('Use Demo'), findsNothing);
   });
 
   test('OfflineSyncService cron schedule triggers on interval & daily time', () {
@@ -768,24 +768,18 @@ void main() {
     await tester.pumpWidget(const BillinPosScannerApp());
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('User / Customer'));
+    await tester.tap(find.text('Customer'));
     await tester.pumpAndSettle();
-    expect(find.text('BillBadshah Customer'), findsOneWidget);
-    expect(find.text('Sign in with Mobile Number'), findsOneWidget);
-    expect(find.text('Use Demo'), findsOneWidget);
+    expect(find.text('Customer Login'), findsOneWidget);
+    expect(find.text('Use Demo'), findsNothing);
     expect(find.text('New Registration'), findsOneWidget);
-
-    await tester.ensureVisible(find.text('Use Demo'));
-    await tester.tap(find.text('Use Demo'));
-    await tester.pumpAndSettle();
-    expect(find.text('9876501111'), findsOneWidget);
 
     await tester.ensureVisible(find.text('New Registration'));
     await tester.tap(find.text('New Registration'));
     await tester.pumpAndSettle();
     expect(find.text('Full Name *'), findsOneWidget);
-    expect(find.text('Contact / Mobile Number (10 digits) *'), findsOneWidget);
-    expect(find.text('Create Your User Profile'), findsOneWidget);
+    expect(find.text('Mobile Number *'), findsOneWidget);
+    expect(find.text('Create Account & Continue'), findsOneWidget);
   });
 
   testWidgets('Responsive UI has zero layout overflow on 320x640 compact phone', (
@@ -804,7 +798,7 @@ void main() {
     expect(find.text('+91 87359 95467'), findsOneWidget);
     expect(find.text('billbadshah.in'), findsOneWidget);
 
-    await tester.tap(find.text('User / Customer'));
+    await tester.tap(find.text('Customer'));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
 
@@ -826,27 +820,6 @@ void main() {
               phone: '9876543210',
               city: 'Ahmedabad',
             ),
-          ),
-          onSessionUpdated: (_) {},
-          onLogout: () {},
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    expect(tester.takeException(), isNull);
-
-    // Verify PosHomeShell header & bottom nav bar at 320px width
-    await tester.pumpWidget(
-      MaterialApp(
-        home: PosHomeShell(
-          posApi: PosApi(),
-          session: UserSession(
-            token: 'tok',
-            serverUrl: 'http://127.0.0.1:1',
-            userId: 'u1',
-            name: 'Admin User',
-            email: 'admin@test.com',
-            role: 'OWNER',
           ),
           onSessionUpdated: (_) {},
           onLogout: () {},

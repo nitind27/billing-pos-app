@@ -12,9 +12,11 @@ import '../widgets/barcode_label_sheet.dart';
 import '../widgets/barcode_scan_modal.dart';
 import '../widgets/product_thumbnail.dart';
 import 'today_menu_screen.dart';
+import 'hospitality_menu_form_screen.dart';
 import '../utils/app_toast.dart';
 import 'package:hugeicons/hugeicons.dart';
 import '../widgets/app_icon.dart';
+import '../widgets/pos_filter_bar.dart';
 
 class StockManagerScreenController extends GetxController {
   StockManagerScreenController({
@@ -511,743 +513,25 @@ class StockManagerScreenController extends GetxController {
     );
   }
 
-  void showHospitalityMenuSheet(BuildContext context, {PosProduct? editing, int initialTab = 0}) {
-    final preset = VerticalCategoryPreset.forStore(session.store);
-    final isEdit = editing != null;
-    final nameCtrl = TextEditingController(text: editing?.name ?? '');
-    final catCtrl = TextEditingController(
-      text: editing?.category.isNotEmpty == true
-          ? editing!.category
-          : preset.categories.first,
+  Future<void> showHospitalityMenuSheet(
+    BuildContext context, {
+    PosProduct? editing,
+    int initialTab = 0,
+  }) async {
+    final saved = await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(
+        builder: (_) => HospitalityMenuFormScreen(
+          posApi: posApi,
+          session: session,
+          existingProducts: products,
+          editing: editing,
+          initialTab: initialTab,
+        ),
+      ),
     );
-    final packCtrl = TextEditingController(text: editing?.packSize ?? '');
-    final priceCtrl = TextEditingController(
-      text: editing != null ? editing.sellingPrice.toStringAsFixed(0) : '',
-    );
-    final halfPriceCtrl = TextEditingController();
-    final fullPriceCtrl = TextEditingController();
-    final customThaliCtrl = TextEditingController();
-
-    final tab = (editing != null &&
-            (editing.unit == 'thali' ||
-                editing.unit == 'combo' ||
-                (editing.packSize ?? '').toLowerCase().contains('thali'))
-        ? 1
-        : initialTab).obs;
-    final halfFullMode = false.obs;
-    final foodType = (editing?.color?.isNotEmpty == true ? editing!.color! : 'Veg').obs;
-    final unit = (editing?.unit ?? (tab.value == 1 ? 'thali' : 'pcs')).obs;
-    final gstRate = (editing?.gstRate ?? 5.0).obs;
-    final imageUrl = (editing?.imageUrl ?? '').obs;
-    final imageBusy = false.obs;
-    final saving = false.obs;
-    final formErr = RxnString();
-    final catText = catCtrl.text.obs;
-    final thaliSelectedItems = <String>[].obs;
-    if (editing?.packSize?.isNotEmpty == true && tab.value == 1) {
-      thaliSelectedItems.addAll(
-        editing!.packSize!
-            .split('+')
-            .map((e) => e.trim())
-            .where((e) => e.isNotEmpty),
-      );
+    if (saved == true && !isClosed) {
+      load();
     }
-
-    const thaliQuickChips = [
-      '4 Chapati',
-      '2 Butter Roti',
-      '2 Sabzi',
-      'Paneer Sabzi',
-      'Dal Fry',
-      'Jeera Rice',
-      'Papad & Salad',
-      'Gulab Jamun',
-      'Chaas',
-    ];
-
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (ctx) => Obx(() {
-        final curTab = tab.value;
-        final isHalfFull = halfFullMode.value;
-        final curFoodType = foodType.value;
-        final curUnit = unit.value;
-        final curGst = gstRate.value;
-        final curImg = imageUrl.value;
-        final isImgBusy = imageBusy.value;
-        final isSaving = saving.value;
-        final curErr = formErr.value;
-        final curCatTxt = catText.value;
-
-        Future<void> runAutoImage() async {
-          final nm = nameCtrl.text.trim();
-          if (nm.isEmpty) {
-            formErr.value = 'Pehle dish ka naam likhein.';
-            return;
-          }
-          imageBusy.value = true;
-          formErr.value = null;
-          try {
-            final res = await posApi.searchProductImageWithCandidates(
-              session,
-              query: nm,
-            );
-            if (res.imageUrl != null) {
-              imageUrl.value = res.imageUrl!;
-            }
-          } finally {
-            imageBusy.value = false;
-          }
-        }
-
-        Future<void> pickDishPhoto(ImageSource src) async {
-          final picked = await ImagePicker().pickImage(source: src, imageQuality: 82);
-          if (picked == null || !ctx.mounted) return;
-          imageBusy.value = true;
-          try {
-            final uploaded = await posApi.uploadProductImageFile(
-              session,
-              picked.path,
-              name: nameCtrl.text.trim(),
-            );
-            imageUrl.value = uploaded;
-          } on PosApiException catch (e) {
-            formErr.value = e.message;
-          } finally {
-            imageBusy.value = false;
-          }
-        }
-
-        final allCats = {
-          ...preset.categories,
-          ...products
-              .map((p) => p.category.trim())
-              .where((c) => c.isNotEmpty),
-          if (curCatTxt.trim().isNotEmpty) curCatTxt.trim(),
-        }.toList();
-
-        return ConstrainedBox(
-          constraints: BoxConstraints(
-            maxHeight: MediaQuery.sizeOf(ctx).height * 0.92,
-          ),
-          child: Padding(
-            padding: EdgeInsets.fromLTRB(
-              18,
-              16,
-              18,
-              MediaQuery.viewInsetsOf(ctx).bottom + 20,
-            ),
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              isEdit ? 'Edit Menu Item' : 'Add Restaurant / Cafe Menu',
-                              style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900),
-                            ),
-                            const Text(
-                              'Single Dish (Chapati/Dal/Chai), Half-Full Plate ya Fixed Thali add karein',
-                              style: TextStyle(fontSize: 11, color: PosTheme.muted),
-                            ),
-                          ],
-                        ),
-                      ),
-                      IconButton(
-                        onPressed: () => Navigator.pop(ctx),
-                        icon: const AppIcon(HugeIcons.strokeRoundedCancel01),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  if (!isEdit)
-                    Row(
-                      children: [
-                        Expanded(
-                          child: ChoiceChip(
-                            selected: curTab == 0,
-                            selectedColor: PosTheme.ink,
-                            checkmarkColor: Colors.white,
-                            label: Center(
-                              child: Text(
-                                'Single / Half-Full',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w800,
-                                  color: curTab == 0 ? Colors.white : PosTheme.ink,
-                                ),
-                              ),
-                            ),
-                            onSelected: (_) {
-                              tab.value = 0;
-                              if (unit.value == 'thali') unit.value = 'pcs';
-                            },
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: ChoiceChip(
-                            selected: curTab == 1,
-                            selectedColor: PosTheme.amber,
-                            checkmarkColor: Colors.white,
-                            label: Center(
-                              child: Text(
-                                'Fixed Thali / Combo',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w800,
-                                  color: curTab == 1 ? Colors.white : PosTheme.ink,
-                                ),
-                              ),
-                            ),
-                            onSelected: (_) {
-                              tab.value = 1;
-                              halfFullMode.value = false;
-                              unit.value = 'thali';
-                              catCtrl.text = 'Fixed Thali & Combos';
-                              catText.value = 'Fixed Thali & Combos';
-                            },
-                          ),
-                        ),
-                      ],
-                    ),
-                  const SizedBox(height: 10),
-
-                  Row(
-                    children: [
-                      ProductThumbnail(
-                        serverUrl: session.serverUrl,
-                        imageUrl: curImg,
-                        size: 52,
-                        borderRadius: 12,
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Wrap(
-                          spacing: 6,
-                          runSpacing: 4,
-                          children: [
-                            ActionChip(
-                              visualDensity: VisualDensity.compact,
-                              avatar: isImgBusy
-                                  ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
-                                  : const AppIcon(HugeIcons.strokeRoundedSparkles, size: 15),
-                              label: const Text('Auto Photo', style: TextStyle(fontSize: 11)),
-                              onPressed: isImgBusy ? null : runAutoImage,
-                            ),
-                            ActionChip(
-                              visualDensity: VisualDensity.compact,
-                              avatar: const AppIcon(HugeIcons.strokeRoundedImage01, size: 15),
-                              label: const Text('Gallery', style: TextStyle(fontSize: 11)),
-                              onPressed: isImgBusy ? null : () => pickDishPhoto(ImageSource.gallery),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-
-                  TextField(
-                    controller: nameCtrl,
-                    decoration: InputDecoration(
-                      labelText: curTab == 1
-                          ? 'Thali / Combo Name * (e.g. Special Punjabi Thali)'
-                          : 'Dish / Item Name * (e.g. Butter Chapati, Dal Fry, Chai)',
-                      isDense: true,
-                      border: const OutlineInputBorder(),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-
-                  Wrap(
-                    spacing: 6,
-                    children: ['Veg', 'Non-Veg', 'Jain', 'Egg'].map((ft) {
-                      final sel = curFoodType == ft;
-                      return ChoiceChip(
-                        visualDensity: VisualDensity.compact,
-                        selected: sel,
-                        label: Text(
-                          ft == 'Veg'
-                              ? 'Veg'
-                              : ft == 'Non-Veg'
-                              ? 'Non-Veg'
-                              : ft,
-                          style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
-                        ),
-                        onSelected: (_) => foodType.value = ft,
-                      );
-                    }).toList(),
-                  ),
-                  const SizedBox(height: 8),
-
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      const Text(
-                        'Menu Section / Category',
-                        style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: PosTheme.slate),
-                      ),
-                      TextButton.icon(
-                        style: TextButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(horizontal: 6),
-                          minimumSize: Size.zero,
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        ),
-                        onPressed: () async {
-                          final newCatCtrl = TextEditingController();
-                          final added = await showDialog<String>(
-                            context: ctx,
-                            builder: (dCtx) => AlertDialog(
-                              title: const Text('Add Menu Category', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
-                              content: TextField(
-                                controller: newCatCtrl,
-                                autofocus: true,
-                                decoration: const InputDecoration(
-                                  labelText: 'Category Name (e.g. Gujarati Sabzi, Combos)',
-                                ),
-                              ),
-                              actions: [
-                                TextButton(onPressed: () => Navigator.pop(dCtx), child: const Text('Cancel')),
-                                FilledButton(
-                                  onPressed: () => Navigator.pop(dCtx, newCatCtrl.text.trim()),
-                                  child: const Text('Save Category'),
-                                ),
-                              ],
-                            ),
-                          );
-                          if (added != null && added.isNotEmpty) {
-                            await posApi.addCustomCategory(session, added).catchError((_) => <String>[]);
-                            catCtrl.text = added;
-                            catText.value = added;
-                          }
-                        },
-                        icon: const AppIcon(HugeIcons.strokeRoundedAddCircle, size: 15),
-                        label: const Text('+ Add Category', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800)),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 5),
-                  SizedBox(
-                    height: 34,
-                    child: ListView.separated(
-                      scrollDirection: Axis.horizontal,
-                      itemCount: allCats.length,
-                      separatorBuilder: (_, _) => const SizedBox(width: 6),
-                      itemBuilder: (_, idx) {
-                        final c = allCats[idx];
-                        final active = curCatTxt.trim() == c;
-                        return ChoiceChip(
-                          visualDensity: VisualDensity.compact,
-                          selected: active,
-                          label: Text(c, style: const TextStyle(fontSize: 11)),
-                          onSelected: (_) {
-                            catCtrl.text = c;
-                            catText.value = c;
-                            if (c.contains('Roti')) unit.value = 'pcs';
-                            if (c.contains('Tea')) unit.value = 'cup';
-                            if (c.contains('Dal') || c.contains('Sabzi')) unit.value = 'plate';
-                            if (c.contains('Thali')) unit.value = 'thali';
-                          },
-                        );
-                      },
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  TextField(
-                    controller: catCtrl,
-                    onChanged: (v) => catText.value = v,
-                    decoration: const InputDecoration(
-                      labelText: 'Category Name',
-                      isDense: true,
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-
-                  if (curTab == 0) ...[
-                    if (!isEdit)
-                      Row(
-                        children: [
-                          Expanded(
-                            child: ChoiceChip(
-                              selected: !isHalfFull,
-                              label: const Center(child: Text('Single Rate (e.g. Roti ₹15)', style: TextStyle(fontSize: 11))),
-                              onSelected: (_) => halfFullMode.value = false,
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: ChoiceChip(
-                              selected: isHalfFull,
-                              label: const Center(child: Text('Half + Full Dono (e.g. Dal)', style: TextStyle(fontSize: 11))),
-                              onSelected: (_) => halfFullMode.value = true,
-                            ),
-                          ),
-                        ],
-                      ),
-                    const SizedBox(height: 8),
-                    if (isHalfFull && !isEdit) ...[
-                      Row(
-                        children: [
-                          Expanded(
-                            child: TextField(
-                              controller: halfPriceCtrl,
-                              keyboardType: TextInputType.number,
-                              decoration: const InputDecoration(
-                                labelText: 'Half Plate Price ₹ *',
-                                isDense: true,
-                                border: OutlineInputBorder(),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: TextField(
-                              controller: fullPriceCtrl,
-                              keyboardType: TextInputType.number,
-                              decoration: const InputDecoration(
-                                labelText: 'Full Plate Price ₹ *',
-                                isDense: true,
-                                border: OutlineInputBorder(),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ] else ...[
-                      Row(
-                        children: [
-                          Expanded(
-                            child: TextField(
-                              controller: priceCtrl,
-                              keyboardType: TextInputType.number,
-                              decoration: const InputDecoration(
-                                labelText: 'Dish Rate / Price ₹ *',
-                                isDense: true,
-                                border: OutlineInputBorder(),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: DropdownButtonFormField<String>(
-                              initialValue: preset.unitPresets.contains(curUnit) ? curUnit : preset.unitPresets.first,
-                              isExpanded: true,
-                              decoration: const InputDecoration(
-                                labelText: 'Serve Unit',
-                                isDense: true,
-                                border: OutlineInputBorder(),
-                              ),
-                              items: preset.unitPresets
-                                  .map((u) => DropdownMenuItem(value: u, child: Text(u)))
-                                  .toList(),
-                              onChanged: (v) {
-                                if (v != null) unit.value = v;
-                              },
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                    const SizedBox(height: 8),
-                    TextField(
-                      controller: packCtrl,
-                      decoration: const InputDecoration(
-                        labelText: 'Portion / Note (Optional: e.g. 1 Piece, With Butter, 250ml)',
-                        isDense: true,
-                        border: OutlineInputBorder(),
-                      ),
-                    ),
-                  ] else ...[
-                    Row(
-                      children: [
-                        Expanded(
-                          child: TextField(
-                            controller: priceCtrl,
-                            keyboardType: TextInputType.number,
-                            decoration: const InputDecoration(
-                              labelText: 'Fixed Thali Price ₹ *',
-                              isDense: true,
-                              border: OutlineInputBorder(),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: DropdownButtonFormField<String>(
-                            initialValue: ['thali', 'combo', 'plate', 'box'].contains(curUnit) ? curUnit : 'thali',
-                            decoration: const InputDecoration(
-                              labelText: 'Thali Unit',
-                              isDense: true,
-                              border: OutlineInputBorder(),
-                            ),
-                            items: const ['thali', 'combo', 'plate', 'box']
-                                .map((u) => DropdownMenuItem(value: u, child: Text(u)))
-                                .toList(),
-                            onChanged: (v) {
-                              if (v != null) unit.value = v;
-                            },
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    Container(
-                      padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(
-                        color: PosTheme.amberSoft,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: PosTheme.amber.withValues(alpha: 0.4)),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text(
-                            'Thali me kya-kya Sabji / Items aayenge (Jitni Sabji chahiye tap karein):',
-                            style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
-                          ),
-                          const SizedBox(height: 6),
-                          Wrap(
-                            spacing: 6,
-                            runSpacing: 4,
-                            children: [
-                              ...thaliQuickChips,
-                              ...products
-                                  .where((p) =>
-                                      p.unit != 'thali' &&
-                                      !thaliQuickChips.contains(p.name) &&
-                                      (p.category.toLowerCase().contains('sabzi') ||
-                                          p.category.toLowerCase().contains('sabji') ||
-                                          p.category.toLowerCase().contains('dal') ||
-                                          p.category.toLowerCase().contains('roti')))
-                                  .take(10)
-                                  .map((p) => p.name),
-                            ].map((item) {
-                              final picked = thaliSelectedItems.contains(item);
-                              return FilterChip(
-                                visualDensity: VisualDensity.compact,
-                                selected: picked,
-                                label: Text(item, style: const TextStyle(fontSize: 11)),
-                                onSelected: (v) {
-                                  if (v) {
-                                    thaliSelectedItems.add(item);
-                                  } else {
-                                    thaliSelectedItems.remove(item);
-                                  }
-                                  packCtrl.text = thaliSelectedItems.join(' + ');
-                                },
-                              );
-                            }).toList(),
-                          ),
-                          const SizedBox(height: 8),
-                          Row(
-                            children: [
-                              Expanded(
-                                child: TextField(
-                                  controller: customThaliCtrl,
-                                  decoration: const InputDecoration(
-                                    hintText: 'Aur item likhein (e.g. 2 Butter Naan)',
-                                    isDense: true,
-                                    fillColor: Colors.white,
-                                    filled: true,
-                                    border: OutlineInputBorder(),
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 6),
-                              FilledButton.tonal(
-                                onPressed: () {
-                                  final extra = customThaliCtrl.text.trim();
-                                  if (extra.isEmpty) return;
-                                  thaliSelectedItems.add(extra);
-                                  packCtrl.text = thaliSelectedItems.join(' + ');
-                                  customThaliCtrl.clear();
-                                },
-                                child: const Text('+ Add'),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 8),
-                          TextField(
-                            controller: packCtrl,
-                            maxLines: 2,
-                            decoration: const InputDecoration(
-                              labelText: 'Final Thali Included Items',
-                              isDense: true,
-                              fillColor: Colors.white,
-                              filled: true,
-                              border: OutlineInputBorder(),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-
-                  const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      const Text('GST %: ', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
-                      const SizedBox(width: 6),
-                      ...[0.0, 5.0, 12.0, 18.0].map((g) => Padding(
-                            padding: const EdgeInsets.only(right: 6),
-                            child: ChoiceChip(
-                              visualDensity: VisualDensity.compact,
-                              selected: curGst == g,
-                              label: Text('${g.toInt()}%', style: const TextStyle(fontSize: 11)),
-                              onSelected: (_) => gstRate.value = g,
-                            ),
-                          )),
-                    ],
-                  ),
-
-                  if (curErr != null) ...[
-                    const SizedBox(height: 8),
-                    Text(
-                      curErr,
-                      style: const TextStyle(color: PosTheme.danger, fontSize: 12, fontWeight: FontWeight.w600),
-                    ),
-                  ],
-                  const SizedBox(height: 12),
-                  FilledButton.icon(
-                    style: FilledButton.styleFrom(
-                      backgroundColor: PosTheme.emerald,
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                    ),
-                    onPressed: isSaving
-                        ? null
-                        : () async {
-                            final baseName = nameCtrl.text.trim();
-                            if (baseName.isEmpty) {
-                              formErr.value = 'Dish ya Thali ka naam likhein.';
-                              return;
-                            }
-                            saving.value = true;
-                            formErr.value = null;
-                            try {
-                              if (isEdit) {
-                                final price = double.tryParse(priceCtrl.text.trim()) ?? 0;
-                                if (price <= 0) {
-                                  saving.value = false;
-                                  formErr.value = 'Valid price daalein.';
-                                  return;
-                                }
-                                final updated = await posApi.updateProduct(
-                                  session,
-                                  editing.id,
-                                  {
-                                    'name': baseName,
-                                    'category': catCtrl.text.trim(),
-                                    'packSize': packCtrl.text.trim(),
-                                    'color': curFoodType,
-                                    'unit': curUnit,
-                                    'gstRate': curGst,
-                                    'mrp': price,
-                                    'sellingPrice': price,
-                                    if (curImg.trim().isNotEmpty) 'imageUrl': curImg.trim(),
-                                  },
-                                );
-                                if (ctx.mounted) Navigator.pop(ctx);
-                                showMsg('${updated.name} menu updated ✓');
-                                load();
-                              } else if (curTab == 0 && isHalfFull) {
-                                final hp = double.tryParse(halfPriceCtrl.text.trim()) ?? 0;
-                                final fp = double.tryParse(fullPriceCtrl.text.trim()) ?? 0;
-                                if (hp <= 0 || fp <= 0) {
-                                  saving.value = false;
-                                  formErr.value = 'Half aur Full dono ka price daalein.';
-                                  return;
-                                }
-                                await posApi.createProduct(session, {
-                                  'name': '$baseName (Half)',
-                                  'category': catCtrl.text.trim(),
-                                  'packSize': 'Half Plate',
-                                  'color': curFoodType,
-                                  'unit': 'half',
-                                  'gstRate': curGst,
-                                  if (curImg.trim().isNotEmpty) 'imageUrl': curImg.trim(),
-                                  'mrp': hp,
-                                  'sellingPrice': hp,
-                                  'stockQty': 999,
-                                  'lowStockAt': 0,
-                                });
-                                await posApi.createProduct(session, {
-                                  'name': '$baseName (Full)',
-                                  'category': catCtrl.text.trim(),
-                                  'packSize': 'Full Plate',
-                                  'color': curFoodType,
-                                  'unit': 'full',
-                                  'gstRate': curGst,
-                                  if (curImg.trim().isNotEmpty) 'imageUrl': curImg.trim(),
-                                  'mrp': fp,
-                                  'sellingPrice': fp,
-                                  'stockQty': 999,
-                                  'lowStockAt': 0,
-                                });
-                                if (ctx.mounted) Navigator.pop(ctx);
-                                showMsg('Added $baseName (Half & Full) to Menu ✓');
-                                load();
-                              } else {
-                                final price = double.tryParse(priceCtrl.text.trim()) ?? 0;
-                                if (price <= 0) {
-                                  saving.value = false;
-                                  formErr.value = 'Valid selling price ₹ daalein.';
-                                  return;
-                                }
-                                final created = await posApi.createProduct(session, {
-                                  'name': baseName,
-                                  'category': catCtrl.text.trim(),
-                                  'packSize': packCtrl.text.trim(),
-                                  'color': curFoodType,
-                                  'unit': curUnit,
-                                  'gstRate': curGst,
-                                  if (curImg.trim().isNotEmpty) 'imageUrl': curImg.trim(),
-                                  'mrp': price,
-                                  'sellingPrice': price,
-                                  'stockQty': 999,
-                                  'lowStockAt': 0,
-                                });
-                                if (ctx.mounted) Navigator.pop(ctx);
-                                showMsg('Added ${created.name} to Menu ✓');
-                                load();
-                              }
-                            } on PosApiException catch (e) {
-                              formErr.value = e.message;
-                            } finally {
-                              saving.value = false;
-                            }
-                          },
-                    icon: const AppIcon(HugeIcons.strokeRoundedRestaurant01),
-                    label: Text(
-                      isSaving
-                          ? 'Saving...'
-                          : isEdit
-                          ? 'Update Menu Item'
-                          : (curTab == 0 && isHalfFull)
-                          ? 'Add Half & Full Both'
-                          : curTab == 1
-                          ? 'Save Fixed Thali'
-                          : 'Save Dish to Menu',
-                      style: const TextStyle(fontWeight: FontWeight.w800),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        );
-      }),
-    );
   }
 
   void showQuickStarterMenuSheet(BuildContext context) {
@@ -2512,116 +1796,81 @@ class StockManagerScreen extends StatelessWidget {
                   ],
                 ),
                 const SizedBox(height: 8),
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
+                if (isHosp) ...[
+                  Row(
                     children: [
-                    if (!isHosp) ...[
-                        _FilterChip(
-                          'ALL (${c.totalUnits} u)',
-                          c.stockStatus == 'ALL',
-                          () {
-                            c.stockStatus = 'ALL';
-                            c.update();
-                            c.load();
-                          },
-                        ),
-                        const SizedBox(width: 6),
-                        _FilterChip(
-                          'Low (${c.lowCount})',
-                          c.stockStatus == 'LOW_STOCK',
-                          () {
-                            c.stockStatus = 'LOW_STOCK';
-                            c.update();
-                            c.load();
-                          },
-                        ),
-                        const SizedBox(width: 6),
-                        _FilterChip(
-                          'Out (${c.outCount})',
-                          c.stockStatus == 'OUT_OF_STOCK',
-                          () {
-                            c.stockStatus = 'OUT_OF_STOCK';
-                            c.update();
-                            c.load();
-                          },
-                        ),
-                        const SizedBox(width: 8),
-                      ] else ...[
-                        ActionChip(
-                          avatar: const AppIcon(
-                            HugeIcons.strokeRoundedZap,
-                            size: 16,
-                            color: PosTheme.amber,
-                          ),
-                          backgroundColor: PosTheme.amberSoft,
-                          label: const Text(
-                            'Quick Starter Menu',
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w800,
-                              color: PosTheme.ink,
-                            ),
-                          ),
+                      Expanded(
+                        child: OutlinedButton.icon(
                           onPressed: () => c.showQuickStarterMenuSheet(context),
+                          icon: const AppIcon(HugeIcons.strokeRoundedZap, size: 15, color: PosTheme.amber),
+                          label: const Text('Starter Menu', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
                         ),
-                        const SizedBox(width: 6),
-                        ...hospCats.map((cat) {
-                          final sel = c.categoryFilter == cat;
-                          return Padding(
-                            padding: const EdgeInsets.only(right: 6),
-                            child: _FilterChip(
-                              cat == 'ALL' ? 'All (${c.products.length})' : cat,
-                              sel,
-                              () {
-                                c.categoryFilter = cat;
-                                c.update();
-                              },
-                            ),
-                          );
-                        }),
-                      ],
-                      ActionChip(
-                        avatar: const AppIcon(
-                          HugeIcons.strokeRoundedDownload01,
-                          size: 16,
-                          color: PosTheme.emerald,
-                        ),
-                        label: Text(
-                          isHosp ? 'Export Menu' : 'Export Sheet',
-                          style: const TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.bold,
-                            color: PosTheme.emerald,
-                          ),
-                        ),
-                        onPressed: () => c.openExportStockSheetModal(context),
                       ),
-                    if (!isHosp) ...[
-                        const SizedBox(width: 6),
-                        ActionChip(
-                          avatar: const AppIcon(
-                            HugeIcons.strokeRoundedQrCode,
-                            size: 16,
-                            color: PosTheme.ink,
-                          ),
-                          label: const Text(
-                            'Make Barcode',
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.bold,
-                              color: PosTheme.ink,
-                            ),
-                          ),
-                          onPressed: () => BarcodeLabelSheet.show(
-                            context,
-                            store: session.store,
-                          ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () => c.openExportStockSheetModal(context),
+                          icon: const AppIcon(HugeIcons.strokeRoundedDownload01, size: 15, color: PosTheme.emerald),
+                          label: const Text('Export Menu', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
                         ),
-                      ],
+                      ),
                     ],
                   ),
-                ),
+                  const SizedBox(height: 8),
+                  PosFilterBar<String>(
+                    pickerLabel: 'Select menu category',
+                    height: 34,
+                    selected: c.categoryFilter,
+                    options: hospCats
+                        .map((cat) => PosFilterOption<String>(
+                              value: cat,
+                              label: cat == 'ALL' ? 'All Menu' : cat,
+                              count: cat == 'ALL'
+                                  ? c.products.length
+                                  : c.products.where((p) => p.category.trim() == cat).length,
+                            ))
+                        .toList(),
+                    onSelected: (cat) {
+                      c.categoryFilter = cat;
+                      c.update();
+                    },
+                  ),
+                ] else ...[
+                  PosFilterBar<String>(
+                    height: 34,
+                    selected: c.stockStatus,
+                    options: [
+                      PosFilterOption(value: 'ALL', label: 'All Stock', count: c.totalUnits),
+                      PosFilterOption(value: 'LOW_STOCK', label: 'Low', count: c.lowCount, dotColor: PosTheme.amber),
+                      PosFilterOption(value: 'OUT_OF_STOCK', label: 'Out', count: c.outCount, dotColor: PosTheme.danger),
+                    ],
+                    onSelected: (v) {
+                      c.stockStatus = v;
+                      c.update();
+                      c.load();
+                    },
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () => c.openExportStockSheetModal(context),
+                          icon: const AppIcon(HugeIcons.strokeRoundedDownload01, size: 15, color: PosTheme.emerald),
+                          label: const Text('Export Sheet', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () => BarcodeLabelSheet.show(context, store: session.store),
+                          icon: const AppIcon(HugeIcons.strokeRoundedQrCode, size: 15, color: PosTheme.ink),
+                          label: const Text('Make Barcode', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
               ],
             ),
           ),
@@ -2681,7 +1930,7 @@ class StockManagerScreen extends StatelessWidget {
                       itemBuilder: (_, idx) {
                         final p = visibleProducts[idx];
                         return Container(
-                          padding: const EdgeInsets.all(12),
+                          padding: const EdgeInsets.fromLTRB(10, 8, 8, 8),
                           decoration: BoxDecoration(
                             color: Colors.white,
                             borderRadius: BorderRadius.circular(14),
@@ -2852,31 +2101,6 @@ class StockManagerScreen extends StatelessWidget {
           ),
         ],
       ),
-    );
-  }
-}
-
-class _FilterChip extends StatelessWidget {
-  const _FilterChip(this.label, this.selected, this.onTap);
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return ChoiceChip(
-      label: Text(
-        label,
-        style: TextStyle(
-          fontSize: 11.5,
-          fontWeight: FontWeight.bold,
-          color: selected ? Colors.white : PosTheme.ink,
-        ),
-      ),
-      selected: selected,
-      selectedColor: PosTheme.ink,
-      checkmarkColor: Colors.white,
-      onSelected: (_) => onTap(),
     );
   }
 }

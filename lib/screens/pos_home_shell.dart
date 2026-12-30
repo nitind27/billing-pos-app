@@ -8,6 +8,7 @@ import '../models/pos_models.dart';
 import '../models/scanner_models.dart';
 import '../services/pos_api.dart';
 import '../services/realtime_socket_service.dart';
+import '../services/staff_access_store.dart';
 import '../theme/pos_theme.dart';
 import '../utils/app_toast.dart';
 import '../widgets/app_icon.dart';
@@ -79,11 +80,43 @@ class PosHomeShellController extends GetxController {
     _realtimeSub?.cancel();
     _realtimeSub = posApi.realtime.events.listen((ev) {
       if (isClosed) return;
-      if (ev.type == 'order' && (ev.title?.isNotEmpty ?? false)) {
-        AppToast.success(
-          '${ev.title}${ev.summary != null ? ' • ${ev.summary}' : ''}',
-          duration: const Duration(seconds: 3),
-        );
+      final myRole = session.role.toUpperCase();
+      final myNameLower = session.name.trim().toLowerCase();
+      final isSelfById = ev.actorUserId != null && ev.actorUserId == session.userId;
+      final isSelfByName =
+          ev.actorName != null && ev.actorName!.trim().toLowerCase() == myNameLower;
+      final isSelfWindow = ev.type == 'order' &&
+          ev.action != 'READY' &&
+          posApi.realtime.isRecentlySelfFired;
+      final isSelf = isSelfById || isSelfByName || isSelfWindow;
+
+      final waiterBlocked =
+          session.isWaiter && ev.type == 'order' && ev.action != 'READY';
+      final cashierReadyBlocked =
+          session.canBill && !session.isChef && ev.type == 'order' && ev.action == 'READY';
+      final chefReadyBlocked =
+          session.isChef && ev.type == 'order' && ev.action == 'READY';
+      final roleAllowed =
+          ev.targetRoles == null || ev.targetRoles!.contains(myRole);
+
+      if (ev.suppressToast ||
+          isSelf ||
+          waiterBlocked ||
+          cashierReadyBlocked ||
+          chefReadyBlocked ||
+          !roleAllowed) {
+        return;
+      }
+
+      if (ev.type == 'order') {
+        final displayTitle = session.isChef ? (ev.kitchenTitle ?? ev.title) : ev.title;
+        final displaySummary = session.isChef ? ev.kitchenSummary : ev.summary;
+        if (displayTitle != null && displayTitle.isNotEmpty) {
+          AppToast.success(
+            '$displayTitle${displaySummary != null && displaySummary.isNotEmpty ? ' • $displaySummary' : ''}',
+            duration: const Duration(seconds: 3),
+          );
+        }
       }
     });
   }
@@ -91,6 +124,7 @@ class PosHomeShellController extends GetxController {
   @override
   void onClose() {
     _realtimeSub?.cancel();
+    posApi.realtime.unbindSession();
     voiceOpenNotifier.dispose();
     dashRefreshNotifier.dispose();
     super.onClose();
@@ -163,6 +197,9 @@ class PosHomeShellController extends GetxController {
 
   List<PosNavEntry> buildTabs(BuildContext context) {
     final s = session;
+    if (!s.isManagerOrOwner && s.menuAccess != null && s.menuAccess!.isNotEmpty) {
+      return _tabsFromMenuAccess(context, s);
+    }
     if (s.role == 'CHEF') {
       return [
         PosNavEntry(
@@ -414,6 +451,106 @@ class PosHomeShellController extends GetxController {
         ),
       ),
     ];
+  }
+
+  List<PosNavEntry> _tabsFromMenuAccess(BuildContext context, UserSession s) {
+    final feat = s.store?.features ?? const CategoryFeaturesModel();
+    final tabs = <PosNavEntry>[];
+
+    void add(PosNavEntry entry) {
+      if (tabs.length < 4) tabs.add(entry);
+    }
+
+    if (s.canOpenMenu(StaffMenuKeys.tables) && feat.enableTablesKot) {
+      add(
+        PosNavEntry(
+          label: VerticalCategoryPreset.forStore(s.store).isHospitality
+              ? 'Tables'
+              : 'Bays',
+          icon: HugeIcons.strokeRoundedDiningTable,
+          builder: () => TablesKotScreen(posApi: posApi, session: s),
+        ),
+      );
+    }
+    if (s.canOpenMenu(StaffMenuKeys.pos)) {
+      add(
+        PosNavEntry(
+          label: 'POS Bill',
+          icon: HugeIcons.strokeRoundedInvoice01,
+          builder: () => MobileBillingScreen(
+            posApi: posApi,
+            session: s,
+            onOpenPcScanner: () => openPcScanner(context),
+            voiceTrigger: voiceOpenNotifier,
+          ),
+        ),
+      );
+    }
+    if (s.canOpenMenu(StaffMenuKeys.kitchen)) {
+      add(
+        PosNavEntry(
+          label: 'Kitchen',
+          icon: HugeIcons.strokeRoundedChefHat,
+          builder: () => KitchenOrdersScreen(posApi: posApi, session: s),
+        ),
+      );
+    }
+    if (s.canOpenMenu(StaffMenuKeys.liveOrders)) {
+      add(
+        PosNavEntry(
+          label: 'Live Orders',
+          icon: HugeIcons.strokeRoundedReceiptDollar,
+          builder: () => LiveOrdersScreen(posApi: posApi, session: s),
+        ),
+      );
+    }
+    if (s.canOpenMenu(StaffMenuKeys.stock)) {
+      add(
+        PosNavEntry(
+          label: VerticalCategoryPreset.forStore(s.store).isHospitality
+              ? 'Menu'
+              : 'Stock',
+          icon: HugeIcons.strokeRoundedPackage,
+          builder: () => StockManagerScreen(posApi: posApi, session: s),
+        ),
+      );
+    }
+    if (s.canOpenMenu(StaffMenuKeys.bills)) {
+      add(
+        PosNavEntry(
+          label: 'Bills',
+          icon: HugeIcons.strokeRoundedReceiptDollar,
+          builder: () => BillsScreen(posApi: posApi, session: s),
+        ),
+      );
+    }
+    if (s.canOpenMenu(StaffMenuKeys.scanner)) {
+      add(
+        PosNavEntry(
+          label: 'PC Scanner',
+          icon: HugeIcons.strokeRoundedQrCodeScan,
+          builder: () => _ScannerLaunchTab(
+            station: s.linkedStation,
+            onLaunch: () => openPcScanner(context),
+          ),
+        ),
+      );
+    }
+
+    tabs.add(
+      PosNavEntry(
+        label: 'Account',
+        icon: HugeIcons.strokeRoundedUser,
+        builder: () => MoreMenuScreen(
+          posApi: posApi,
+          session: s,
+          onStoreUpdated: (st) => onSessionUpdated(s.copyWith(store: st)),
+          onOpenPcScanner: () => openPcScanner(context),
+          onLogout: onLogout,
+        ),
+      ),
+    );
+    return tabs;
   }
 }
 

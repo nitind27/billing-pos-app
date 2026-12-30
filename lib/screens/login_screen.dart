@@ -1,8 +1,6 @@
-import 'dart:convert';
-
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
-import 'package:image_picker/image_picker.dart';
+import 'package:hugeicons/hugeicons.dart';
 
 import '../config/brand_config.dart';
 import '../models/customer_models.dart';
@@ -11,1094 +9,66 @@ import '../services/customer_api.dart';
 import '../services/pos_api.dart';
 import '../services/scanner_api.dart';
 import '../theme/pos_theme.dart';
+import '../widgets/app_icon.dart';
 import '../widgets/brand_logo.dart';
 import '../widgets/customer_avatar.dart';
-import 'package:hugeicons/hugeicons.dart';
-import '../widgets/app_icon.dart';
-
-class LoginScreen extends StatelessWidget {
-  const LoginScreen({
-    super.key,
-    required this.posApi,
-    required this.onLoggedIn,
-    required this.onOpenScannerOnly,
-    this.customerApi,
-    this.onCustomerLoggedIn,
-  });
-
-  final PosApi posApi;
-  final ValueChanged<UserSession> onLoggedIn;
-  final VoidCallback onOpenScannerOnly;
-  final CustomerApi? customerApi;
-  final ValueChanged<CustomerSession>? onCustomerLoggedIn;
-
-  InputDecoration _inputDecoration({
-    required String label,
-    String? hint,
-    AppIconData? prefixIcon,
-    Widget? suffixIcon,
-  }) {
-    return InputDecoration(
-      labelText: label,
-      hintText: hint,
-      prefixIcon: prefixIcon != null ? AppIcon(prefixIcon, size: 20) : null,
-      suffixIcon: suffixIcon,
-      isDense: true,
-      filled: true,
-      fillColor: const Color(0xFFF8FAFC),
-      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
-      border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(12),
-        borderSide: const BorderSide(color: PosTheme.border),
-      ),
-      enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(12),
-        borderSide: const BorderSide(color: PosTheme.border),
-      ),
-      focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(12),
-        borderSide: const BorderSide(color: PosTheme.primary, width: 1.8),
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return GetBuilder<_LoginController>(
-      global: false,
-      init: _LoginController(
-        posApi: posApi,
-        onLoggedIn: onLoggedIn,
-        customerApi: customerApi,
-        onCustomerLoggedIn: onCustomerLoggedIn,
-      ),
-      builder: (c) {
-        final headerGradient = c.isCustomerPortal
-            ? const [Color(0xFF0F172A), Color(0xFF1E1B4B), Color(0xFF065F46)]
-            : const [PosTheme.ink, PosTheme.inkDeep, Color(0xFF064E3B)];
-
-        return Scaffold(
-          backgroundColor: PosTheme.bg,
-          body: SafeArea(
-            child: Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 460),
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.fromLTRB(14, 12, 14, 24),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      // Adaptive Brand Header (Store Portal vs Customer Portal)
-                      AnimatedContainer(
-                        duration: const Duration(milliseconds: 220),
-                        padding: const EdgeInsets.all(16),
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            colors: headerGradient,
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                          ),
-                          borderRadius: BorderRadius.circular(20),
-                          boxShadow: [
-                            BoxShadow(
-                              color: PosTheme.ink.withValues(alpha: 0.2),
-                              blurRadius: 16,
-                              offset: const Offset(0, 6),
-                            ),
-                          ],
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                const BillBadshahLogo(size: 42, borderRadius: 12),
-                                const SizedBox(width: 10),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        c.isCustomerPortal
-                                            ? 'BillBadshah Customer'
-                                            : 'BillBadshah POS',
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(
-                                          color: Colors.white,
-                                          fontSize: 18,
-                                          fontWeight: FontWeight.w800,
-                                          letterSpacing: -0.3,
-                                        ),
-                                      ),
-                                      Text(
-                                        c.isCustomerPortal
-                                            ? 'Stores, Orders, Digital Bills & Khata'
-                                            : 'Store Billing & Staff Portal',
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(
-                                          color: Color(0xFF6EE7B7),
-                                          fontSize: 11,
-                                          fontWeight: FontWeight.w600,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                IconButton(
-                                  onPressed: c.toggleServerField,
-                                  tooltip: 'Change Server URL',
-                                  style: IconButton.styleFrom(
-                                    backgroundColor: Colors.white.withValues(
-                                      alpha: 0.1,
-                                    ),
-                                  ),
-                                  icon: AppIcon(
-                                    HugeIcons.strokeRoundedServerStack01,
-                                    size: 18,
-                                    color: c.showServerField
-                                        ? const Color(0xFF6EE7B7)
-                                        : Colors.white70,
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 10),
-                            Wrap(
-                              spacing: 6,
-                              runSpacing: 6,
-                              children: c.isCustomerPortal
-                                  ? const [
-                                      _FeaturePill(
-                                        HugeIcons.strokeRoundedStore01,
-                                        'All Store Types',
-                                      ),
-                                      _FeaturePill(
-                                        HugeIcons.strokeRoundedReceiptDollar,
-                                        'PDF Bills',
-                                      ),
-                                      _FeaturePill(
-                                        HugeIcons.strokeRoundedWallet01,
-                                        'Points & Khata',
-                                      ),
-                                    ]
-                                  : const [
-                                      _FeaturePill(
-                                        HugeIcons.strokeRoundedReceiptDollar,
-                                        '80mm & A4 Bills',
-                                      ),
-                                      _FeaturePill(
-                                        HugeIcons.strokeRoundedQrCodeScan,
-                                        'Live Scan',
-                                      ),
-                                      _FeaturePill(
-                                        HugeIcons.strokeRoundedRupee,
-                                        'Direct UPI',
-                                      ),
-                                    ],
-                            ),
-                          ],
-                        ),
-                      ),
-
-                      const SizedBox(height: 14),
-
-                      // Unified Portal Card
-                      Container(
-                        padding: const EdgeInsets.all(16),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(20),
-                          border: Border.all(color: PosTheme.border),
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.black.withValues(alpha: 0.04),
-                              blurRadius: 14,
-                              offset: const Offset(0, 4),
-                            ),
-                          ],
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            // Portal Switch: Store & Staff Sign In | User / Customer
-                            Container(
-                              padding: const EdgeInsets.all(4),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFF1F5F9),
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              child: Row(
-                                children: [
-                                  Expanded(
-                                    child: _SegmentPillButton(
-                                      label: 'Store & Staff Sign In',
-                                      selected: !c.isCustomerPortal,
-                                      activeColor: PosTheme.ink,
-                                      onTap: () => c.setCustomerPortal(false),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 4),
-                                  Expanded(
-                                    child: _SegmentPillButton(
-                                      label: 'User / Customer',
-                                      selected: c.isCustomerPortal,
-                                      activeColor: PosTheme.primary,
-                                      onTap: () => c.setCustomerPortal(true),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-
-                            const SizedBox(height: 14),
-
-                            if (c.showServerField) ...[
-                              TextField(
-                                controller: c.urlController,
-                                keyboardType: TextInputType.url,
-                                decoration: _inputDecoration(
-                                  label: 'Live API Server URL',
-                                  hint: ScannerApi.defaultServerUrl,
-                                  prefixIcon: HugeIcons.strokeRoundedLink01,
-                                ),
-                              ),
-                              const SizedBox(height: 12),
-                            ],
-
-                            if (!c.isCustomerPortal) ...[
-                              const Text(
-                                'Welcome Back',
-                                style: TextStyle(
-                                  color: PosTheme.ink,
-                                  fontSize: 19,
-                                  fontWeight: FontWeight.w800,
-                                ),
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                'Server: ${c.urlController.text}',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  color: PosTheme.slate,
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w500,
-                                ),
-                              ),
-                              const SizedBox(height: 14),
-                              TextField(
-                                controller: c.emailController,
-                                keyboardType: TextInputType.emailAddress,
-                                textInputAction: TextInputAction.next,
-                                decoration: _inputDecoration(
-                                  label: 'Email Address',
-                                  hint: 'owner@yourstore.in',
-                                  prefixIcon: HugeIcons.strokeRoundedMail01,
-                                ),
-                              ),
-                              const SizedBox(height: 12),
-                              TextField(
-                                controller: c.passwordController,
-                                obscureText: c.obscurePassword,
-                                textInputAction: TextInputAction.done,
-                                onSubmitted: (_) => c.submit(),
-                                decoration: _inputDecoration(
-                                  label: 'Password',
-                                  hint: 'Enter your password',
-                                  prefixIcon: HugeIcons.strokeRoundedSquareLock02,
-                                  suffixIcon: IconButton(
-                                    onPressed: c.toggleObscurePassword,
-                                    icon: AppIcon(
-                                      c.obscurePassword
-                                          ? HugeIcons.strokeRoundedView
-                                          : HugeIcons.strokeRoundedViewOff,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ] else ...[
-                              // Customer Portal Header + Sub-mode Switcher
-                              Container(
-                                padding: const EdgeInsets.all(4),
-                                decoration: BoxDecoration(
-                                  color: PosTheme.emeraldSoft,
-                                  borderRadius: BorderRadius.circular(11),
-                                  border: Border.all(color: PosTheme.primarySoft),
-                                ),
-                                child: Row(
-                                  children: [
-                                    Expanded(
-                                      child: _SegmentPillButton(
-                                        label: 'Customer Sign In',
-                                        icon: HugeIcons.strokeRoundedLogin01,
-                                        selected: !c.isCustomerRegister,
-                                        activeColor: PosTheme.primaryDark,
-                                        inactiveColor: PosTheme.primaryDark,
-                                        onTap: () => c.setCustomerRegister(false),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 4),
-                                    Expanded(
-                                      child: _SegmentPillButton(
-                                        label: 'New Registration',
-                                        icon: HugeIcons.strokeRoundedUserAdd01,
-                                        selected: c.isCustomerRegister,
-                                        activeColor: PosTheme.primaryDark,
-                                        inactiveColor: PosTheme.primaryDark,
-                                        onTap: () => c.setCustomerRegister(true),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-
-                              const SizedBox(height: 12),
-
-                              if (!c.isCustomerRegister) ...[
-                                // Highlight Strip explaining Customer App value
-                                Row(
-                                  children: const [
-                                    Expanded(
-                                      child: _CustomerBenefitTile(
-                                        icon: HugeIcons.strokeRoundedCompass01,
-                                        title: 'Shop Local',
-                                        sub: '15+ verticals',
-                                        color: PosTheme.primary,
-                                      ),
-                                    ),
-                                    SizedBox(width: 6),
-                                    Expanded(
-                                      child: _CustomerBenefitTile(
-                                        icon: HugeIcons.strokeRoundedInvoice02,
-                                        title: 'All Bills',
-                                        sub: 'Auto-synced',
-                                        color: PosTheme.indigo,
-                                      ),
-                                    ),
-                                    SizedBox(width: 6),
-                                    Expanded(
-                                      child: _CustomerBenefitTile(
-                                        icon: HugeIcons.strokeRoundedDeliveryTruck01,
-                                        title: 'Live Orders',
-                                        sub: 'Track status',
-                                        color: PosTheme.amber,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 14),
-                                const Text(
-                                  'Sign in with Mobile Number',
-                                  style: TextStyle(
-                                    color: PosTheme.ink,
-                                    fontSize: 16,
-                                    fontWeight: FontWeight.w800,
-                                  ),
-                                ),
-                                const SizedBox(height: 2),
-                                const Text(
-                                  'Access your orders, invoices, UPI payments & store loyalty anywhere',
-                                  style: TextStyle(
-                                    color: PosTheme.slate,
-                                    fontSize: 11.5,
-                                  ),
-                                ),
-                                const SizedBox(height: 12),
-                                TextField(
-                                  controller: c.custPhoneCtrl,
-                                  keyboardType: TextInputType.phone,
-                                  textInputAction: TextInputAction.next,
-                                  decoration: _inputDecoration(
-                                    label: 'Contact Number or Email *',
-                                    hint: '9876543210',
-                                    prefixIcon: HugeIcons.strokeRoundedSmartPhone01,
-                                  ),
-                                ),
-                                const SizedBox(height: 10),
-                                TextField(
-                                  controller: c.custPassCtrl,
-                                  obscureText: c.obscurePassword,
-                                  textInputAction: TextInputAction.done,
-                                  onSubmitted: (_) => c.submitCustomer(),
-                                  decoration: _inputDecoration(
-                                    label: 'Password *',
-                                    hint: 'Enter your password',
-                                    prefixIcon: HugeIcons.strokeRoundedSquareLock02,
-                                    suffixIcon: IconButton(
-                                      onPressed: c.toggleObscurePassword,
-                                      icon: AppIcon(
-                                        c.obscurePassword
-                                            ? HugeIcons.strokeRoundedView
-                                            : HugeIcons.strokeRoundedViewOff,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ] else ...[
-                                // Registration Form
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 12,
-                                    vertical: 10,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFFF8FAFC),
-                                    borderRadius: BorderRadius.circular(14),
-                                    border: Border.all(color: PosTheme.border),
-                                  ),
-                                  child: Row(
-                                    children: [
-                                      InkWell(
-                                        onTap: c.pickCustomerPhoto,
-                                        borderRadius: BorderRadius.circular(32),
-                                        child: Stack(
-                                          clipBehavior: Clip.none,
-                                          children: [
-                                            CustomerAvatar(
-                                              name: c.custNameCtrl.text.isEmpty
-                                                  ? 'U'
-                                                  : c.custNameCtrl.text,
-                                              serverUrl: c.urlController.text,
-                                              photoUrl: c.custPhotoDataUrl,
-                                              radius: 24,
-                                            ),
-                                            Positioned(
-                                              right: -2,
-                                              bottom: -2,
-                                              child: Container(
-                                                padding: const EdgeInsets.all(4),
-                                                decoration: const BoxDecoration(
-                                                  color: PosTheme.primary,
-                                                  shape: BoxShape.circle,
-                                                ),
-                                                child: const AppIcon(
-                                                  HugeIcons.strokeRoundedCamera01,
-                                                  color: Colors.white,
-                                                  size: 14,
-                                                ),
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                      const SizedBox(width: 12),
-                                      Expanded(
-                                        child: Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: [
-                                            const Text(
-                                              'Create Your User Profile',
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: TextStyle(
-                                                fontWeight: FontWeight.w800,
-                                                fontSize: 13.5,
-                                                color: PosTheme.ink,
-                                              ),
-                                            ),
-                                            InkWell(
-                                              onTap: c.pickCustomerPhoto,
-                                              child: const Text(
-                                                'Tap photo to upload avatar (Optional)',
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: TextStyle(
-                                                  fontSize: 11,
-                                                  color: PosTheme.primary,
-                                                  fontWeight: FontWeight.w600,
-                                                ),
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                      if (c.custPhotoDataUrl != null)
-                                        IconButton(
-                                          tooltip: 'Remove photo',
-                                          onPressed: c.clearCustomerPhoto,
-                                          icon: const AppIcon(
-                                            HugeIcons.strokeRoundedCancel01,
-                                            size: 18,
-                                            color: PosTheme.muted,
-                                          ),
-                                        ),
-                                    ],
-                                  ),
-                                ),
-                                const SizedBox(height: 10),
-                                TextField(
-                                  controller: c.custNameCtrl,
-                                  textCapitalization: TextCapitalization.words,
-                                  textInputAction: TextInputAction.next,
-                                  onChanged: (_) => c.refreshUi(),
-                                  decoration: _inputDecoration(
-                                    label: 'Full Name *',
-                                    hint: 'e.g. Rahul Sharma',
-                                    prefixIcon: HugeIcons.strokeRoundedUser,
-                                  ),
-                                ),
-                                const SizedBox(height: 10),
-                                TextField(
-                                  controller: c.custPhoneCtrl,
-                                  keyboardType: TextInputType.phone,
-                                  textInputAction: TextInputAction.next,
-                                  decoration: _inputDecoration(
-                                    label: 'Contact / Mobile Number (10 digits) *',
-                                    hint: '9876543210',
-                                    prefixIcon: HugeIcons.strokeRoundedSmartPhone01,
-                                  ),
-                                ),
-                                const SizedBox(height: 10),
-                                LayoutBuilder(
-                                  builder: (context, constraints) {
-                                    final cityField = TextField(
-                                      controller: c.custCityCtrl,
-                                      textCapitalization: TextCapitalization.words,
-                                      textInputAction: TextInputAction.next,
-                                      decoration: _inputDecoration(
-                                        label: 'City',
-                                        hint: 'Ahmedabad',
-                                        prefixIcon: HugeIcons.strokeRoundedBuilding03,
-                                      ),
-                                    );
-                                    final emailField = TextField(
-                                      controller: c.custEmailCtrl,
-                                      keyboardType: TextInputType.emailAddress,
-                                      textInputAction: TextInputAction.next,
-                                      decoration: _inputDecoration(
-                                        label: 'Email (Optional)',
-                                        hint: 'you@mail.com',
-                                        prefixIcon: HugeIcons.strokeRoundedMail01,
-                                      ),
-                                    );
-                                    if (constraints.maxWidth < 330) {
-                                      return Column(
-                                        children: [
-                                          cityField,
-                                          const SizedBox(height: 10),
-                                          emailField,
-                                        ],
-                                      );
-                                    }
-                                    return Row(
-                                      children: [
-                                        Expanded(child: cityField),
-                                        const SizedBox(width: 8),
-                                        Expanded(child: emailField),
-                                      ],
-                                    );
-                                  },
-                                ),
-                                const SizedBox(height: 10),
-                                TextField(
-                                  controller: c.custAddrCtrl,
-                                  textInputAction: TextInputAction.next,
-                                  decoration: _inputDecoration(
-                                    label: 'Delivery Address (Optional)',
-                                    hint: 'Flat / House no, Landmark',
-                                    prefixIcon: HugeIcons.strokeRoundedLocation01,
-                                  ),
-                                ),
-                                const SizedBox(height: 10),
-                                TextField(
-                                  controller: c.custPassCtrl,
-                                  obscureText: c.obscurePassword,
-                                  textInputAction: TextInputAction.done,
-                                  onSubmitted: (_) => c.submitCustomer(),
-                                  decoration: _inputDecoration(
-                                    label: 'Create Password (min 6 chars) *',
-                                    hint: 'Minimum 6 characters',
-                                    prefixIcon: HugeIcons.strokeRoundedSquareLock02,
-                                    suffixIcon: IconButton(
-                                      onPressed: c.toggleObscurePassword,
-                                      icon: AppIcon(
-                                        c.obscurePassword
-                                            ? HugeIcons.strokeRoundedView
-                                            : HugeIcons.strokeRoundedViewOff,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ],
-
-                            if (c.error != null) ...[
-                              const SizedBox(height: 12),
-                              Container(
-                                padding: const EdgeInsets.all(11),
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFFFFF1F2),
-                                  borderRadius: BorderRadius.circular(12),
-                                  border: Border.all(
-                                    color: const Color(0xFFFECDD3),
-                                  ),
-                                ),
-                                child: Row(
-                                  children: [
-                                    const AppIcon(
-                                      HugeIcons.strokeRoundedAlertCircle,
-                                      color: PosTheme.danger,
-                                      size: 18,
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Expanded(
-                                      child: Text(
-                                        c.error!,
-                                        style: const TextStyle(
-                                          color: PosTheme.dangerDark,
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.w600,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ],
-
-                            const SizedBox(height: 14),
-
-                            FilledButton(
-                              style: FilledButton.styleFrom(
-                                backgroundColor: PosTheme.primary,
-                                foregroundColor: Colors.white,
-                                padding: const EdgeInsets.symmetric(vertical: 14),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(12),
-                                ),
-                              ),
-                              onPressed: c.loading
-                                  ? null
-                                  : () => c.isCustomerPortal
-                                        ? c.submitCustomer()
-                                        : c.submit(),
-                              child: c.loading
-                                  ? const SizedBox(
-                                      width: 20,
-                                      height: 20,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2.2,
-                                        color: Colors.white,
-                                      ),
-                                    )
-                                  : Text(
-                                      c.isCustomerPortal
-                                          ? (c.isCustomerRegister
-                                                ? 'Register & Open User Panel'
-                                                : 'Sign In to User Panel')
-                                          : 'Sign In to Software',
-                                      style: const TextStyle(
-                                        fontSize: 14.5,
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                    ),
-                            ),
-
-                            if (c.isCustomerPortal && !c.isCustomerRegister) ...[
-                              const SizedBox(height: 10),
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                  vertical: 8,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: PosTheme.bg,
-                                  borderRadius: BorderRadius.circular(12),
-                                  border: Border.all(color: PosTheme.border),
-                                ),
-                                child: Row(
-                                  children: [
-                                    const AppIcon(
-                                      HugeIcons.strokeRoundedZap,
-                                      color: PosTheme.amber,
-                                      size: 18,
-                                    ),
-                                    const SizedBox(width: 6),
-                                    const Expanded(
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            'Demo Customer (Rahul)',
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: TextStyle(
-                                              fontSize: 11.5,
-                                              fontWeight: FontWeight.w800,
-                                              color: PosTheme.ink,
-                                            ),
-                                          ),
-                                          Text(
-                                            '9876501111 • Customer@123',
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: TextStyle(
-                                              fontSize: 10.5,
-                                              color: PosTheme.slate,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                    const SizedBox(width: 6),
-                                    OutlinedButton(
-                                      style: OutlinedButton.styleFrom(
-                                        visualDensity: VisualDensity.compact,
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 10,
-                                        ),
-                                      ),
-                                      onPressed: c.loading ? null : c.fillDemoCustomer,
-                                      child: const Text(
-                                        'Use Demo',
-                                        style: TextStyle(fontSize: 11.5),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ],
-
-                            if (c.isCustomerPortal) ...[
-                              const SizedBox(height: 6),
-                              Center(
-                                child: TextButton(
-                                  onPressed: () => c.setCustomerRegister(!c.isCustomerRegister),
-                                  child: Text(
-                                    c.isCustomerRegister
-                                        ? 'Already have an account? Customer Sign In'
-                                        : 'New user? Create Customer Account',
-                                    style: const TextStyle(
-                                      fontSize: 12.5,
-                                      fontWeight: FontWeight.w700,
-                                      color: PosTheme.primaryDark,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
-
-                      const SizedBox(height: 14),
-
-                      if (!c.isCustomerPortal)
-                        // Wireless PC Scanner shortcut card
-                        Container(
-                          padding: const EdgeInsets.all(15),
-                          decoration: BoxDecoration(
-                            color: PosTheme.ink,
-                            borderRadius: BorderRadius.circular(18),
-                          ),
-                          child: Row(
-                            children: [
-                              Container(
-                                padding: const EdgeInsets.all(10),
-                                decoration: BoxDecoration(
-                                  color: PosTheme.primaryBright.withValues(
-                                    alpha: 0.18,
-                                  ),
-                                  borderRadius: BorderRadius.circular(12),
-                                ),
-                                child: const AppIcon(
-                                  HugeIcons.strokeRoundedQrCodeScan,
-                                  color: Color(0xFF34D399),
-                                  size: 24,
-                                ),
-                              ),
-                              const SizedBox(width: 12),
-                              const Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      'Wireless PC Scanner Mode',
-                                      style: TextStyle(
-                                        color: Colors.white,
-                                        fontSize: 13.5,
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                    ),
-                                    SizedBox(height: 2),
-                                    Text(
-                                      'Pair directly with PC billing counter via QR / Code',
-                                      style: TextStyle(
-                                        color: Colors.white60,
-                                        fontSize: 11,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              FilledButton(
-                                style: FilledButton.styleFrom(
-                                  backgroundColor: PosTheme.primary,
-                                  foregroundColor: Colors.white,
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 14,
-                                    vertical: 10,
-                                  ),
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(10),
-                                  ),
-                                ),
-                                onPressed: onOpenScannerOnly,
-                                child: const Text(
-                                  'Scan Pair',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        )
-                      else
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 12,
-                          ),
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            borderRadius: BorderRadius.circular(16),
-                            border: Border.all(color: PosTheme.border),
-                          ),
-                          child: Row(
-                            children: [
-                              Container(
-                                padding: const EdgeInsets.all(8),
-                                decoration: BoxDecoration(
-                                  color: PosTheme.emeraldSoft,
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
-                                child: const AppIcon(
-                                  HugeIcons.strokeRoundedSecurityCheck,
-                                  color: PosTheme.primary,
-                                  size: 20,
-                                ),
-                              ),
-                              const SizedBox(width: 10),
-                              const Expanded(
-                                child: Text(
-                                  'Your mobile number automatically links your bills, orders & loyalty across all stores.',
-                                  style: TextStyle(
-                                    fontSize: 11.5,
-                                    color: PosTheme.slate,
-                                    height: 1.3,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-
-                      const SizedBox(height: 12),
-                      const SupportContactCard(compact: true),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-        );
-      },
-    );
-  }
-}
 
 class _LoginController extends GetxController {
   _LoginController({
     required this.posApi,
+    required this.customerApi,
     required this.onLoggedIn,
-    this.customerApi,
     this.onCustomerLoggedIn,
   });
 
   final PosApi posApi;
-  final ValueChanged<UserSession> onLoggedIn;
-  final CustomerApi? customerApi;
-  final ValueChanged<CustomerSession>? onCustomerLoggedIn;
+  final CustomerApi customerApi;
+  final void Function(UserSession session) onLoggedIn;
+  final void Function(CustomerSession session)? onCustomerLoggedIn;
 
-  final urlController = TextEditingController(
-    text: ScannerApi.defaultServerUrl,
-  );
-  final emailController = TextEditingController();
-  final passwordController = TextEditingController();
-
-  // Customer / User Panel self-login & registration controllers
+  final emailCtrl = TextEditingController();
+  final passCtrl = TextEditingController();
+  final custIdentityCtrl = TextEditingController();
+  final custPassCtrl = TextEditingController();
   final custNameCtrl = TextEditingController();
-  final custPhoneCtrl = TextEditingController();
   final custEmailCtrl = TextEditingController();
   final custCityCtrl = TextEditingController();
-  final custAddrCtrl = TextEditingController();
-  final custPassCtrl = TextEditingController();
 
-  bool isCustomerPortal = false;
-  bool isCustomerRegister = false;
-  String? custPhotoDataUrl;
-  bool showServerField = false;
-  bool obscurePassword = true;
+  bool authModeCustomer = false;
+  bool customerRegister = false;
+  bool obscurePass = true;
+  bool obscureCustPass = true;
   bool loading = false;
   String? error;
 
-  @override
-  void onClose() {
-    urlController.dispose();
-    emailController.dispose();
-    passwordController.dispose();
-    custNameCtrl.dispose();
-    custPhoneCtrl.dispose();
-    custEmailCtrl.dispose();
-    custCityCtrl.dispose();
-    custAddrCtrl.dispose();
-    custPassCtrl.dispose();
-    super.onClose();
-  }
-
-  void refreshUi() => update();
-
-  void toggleServerField() {
-    showServerField = !showServerField;
-    update();
-  }
-
-  void toggleObscurePassword() {
-    obscurePassword = !obscurePassword;
-    update();
-  }
-
-  void setCustomerPortal(bool value) {
-    isCustomerPortal = value;
+  void switchRole(bool isCustomer) {
+    authModeCustomer = isCustomer;
     error = null;
     update();
   }
 
-  void setCustomerRegister(bool value) {
-    isCustomerRegister = value;
+  void toggleCustomerRegister() {
+    customerRegister = !customerRegister;
     error = null;
     update();
   }
 
-  void clearCustomerPhoto() {
-    custPhotoDataUrl = null;
+  void toggleObscurePass() {
+    obscurePass = !obscurePass;
     update();
   }
 
-  void fillDemoCustomer() {
-    custPhoneCtrl.text = '9876501111';
-    custPassCtrl.text = 'Customer@123';
-    error = null;
+  void toggleObscureCustPass() {
+    obscureCustPass = !obscureCustPass;
     update();
   }
 
-  Future<void> pickCustomerPhoto() async {
-    final picker = ImagePicker();
-    final file = await picker.pickImage(
-      source: ImageSource.gallery,
-      maxWidth: 360,
-      maxHeight: 360,
-      imageQuality: 70,
-    );
-    if (file == null || isClosed) return;
-    final bytes = await file.readAsBytes();
-    if (isClosed) return;
-    custPhotoDataUrl = 'data:image/jpeg;base64,${base64Encode(bytes)}';
-    update();
-  }
+  Future<void> submit() async {
+    final email = emailCtrl.text.trim();
+    final pass = passCtrl.text;
 
-  Future<void> submitCustomer({
-    String? overridePhone,
-    String? overridePassword,
-  }) async {
-    if (overridePhone != null) custPhoneCtrl.text = overridePhone;
-    if (overridePassword != null) custPassCtrl.text = overridePassword;
-
-    final api = customerApi ?? CustomerApi();
-    final phoneOrEmail = custPhoneCtrl.text.trim();
-    final pass = custPassCtrl.text;
-
-    if (isCustomerRegister) {
-      if (custNameCtrl.text.trim().length < 2) {
-        error = 'Please enter your full name.';
-        update();
-        return;
-      }
-      if (phoneOrEmail.replaceAll(RegExp(r'\D'), '').length < 10) {
-        error = 'Please enter your 10-digit mobile contact number.';
-        update();
-        return;
-      }
-      if (pass.length < 6) {
-        error = 'Password must be at least 6 characters.';
-        update();
-        return;
-      }
-    } else if (phoneOrEmail.isEmpty || pass.isEmpty) {
-      error = 'Contact number and password are required.';
-      update();
-      return;
-    }
-
-    loading = true;
-    error = null;
-    update();
-
-    try {
-      final CustomerSession cs = isCustomerRegister
-          ? await api.register(
-              serverUrl: urlController.text,
-              name: custNameCtrl.text.trim(),
-              phone: phoneOrEmail,
-              password: pass,
-              email: custEmailCtrl.text.trim(),
-              city: custCityCtrl.text.trim(),
-              address: custAddrCtrl.text.trim(),
-              photoUrl: custPhotoDataUrl,
-            )
-          : await api.login(
-              serverUrl: urlController.text,
-              phoneOrEmail: phoneOrEmail,
-              password: pass,
-            );
-      if (isClosed) return;
-      onCustomerLoggedIn?.call(cs);
-    } on PosApiException catch (e) {
-      if (!isClosed) {
-        error = e.message;
-        update();
-      }
-    } catch (_) {
-      if (!isClosed) {
-        error = 'Unable to connect. Check internet & server URL.';
-        update();
-      }
-    } finally {
-      if (!isClosed) {
-        loading = false;
-        update();
-      }
-    }
-  }
-
-  Future<void> submit({
-    String? overrideEmail,
-    String? overridePassword,
-  }) async {
-    if (overrideEmail != null) emailController.text = overrideEmail;
-    if (overridePassword != null) passwordController.text = overridePassword;
-
-    final email = emailController.text.trim();
-    final password = passwordController.text;
-    if (email.isEmpty || password.isEmpty) {
-      error = 'Email and password are required.';
+    if (email.isEmpty || pass.isEmpty) {
+      error = 'Email/Mobile aur Password dono likhein.';
       update();
       return;
     }
@@ -1109,80 +79,758 @@ class _LoginController extends GetxController {
 
     try {
       final session = await posApi.login(
-        serverUrl: urlController.text,
+        serverUrl: ScannerApi.defaultServerUrl,
         email: email,
-        password: password,
+        password: pass,
       );
       if (isClosed) return;
+      loading = false;
+      update();
       onLoggedIn(session);
-    } on PosApiException catch (e) {
+    } catch (e) {
       if (isClosed) return;
-      error = e.message;
+      loading = false;
+      error = e.toString().replaceFirst('Exception: ', '');
       update();
-    } catch (_) {
-      if (isClosed) return;
-      error = 'Unable to sign in. Check internet & server URL.';
-      update();
-    } finally {
-      if (!isClosed) {
-        loading = false;
-        update();
-      }
     }
+  }
+
+  Future<void> submitCustomer() async {
+    final phoneOrEmail = custIdentityCtrl.text.trim();
+    final pass = custPassCtrl.text;
+
+    if (phoneOrEmail.isEmpty || pass.isEmpty) {
+      error = 'Mobile number / Email aur Password daalein.';
+      update();
+      return;
+    }
+
+    if (customerRegister && custNameCtrl.text.trim().isEmpty) {
+      error = 'Account banane ke liye apna naam likhein.';
+      update();
+      return;
+    }
+
+    loading = true;
+    error = null;
+    update();
+
+    try {
+      final session = customerRegister
+          ? await customerApi.register(
+              serverUrl: ScannerApi.defaultServerUrl,
+              name: custNameCtrl.text.trim(),
+              phone: phoneOrEmail,
+              password: pass,
+              email: custEmailCtrl.text.trim().isEmpty
+                  ? null
+                  : custEmailCtrl.text.trim(),
+              city: custCityCtrl.text.trim().isEmpty
+                  ? null
+                  : custCityCtrl.text.trim(),
+            )
+          : await customerApi.login(
+              serverUrl: ScannerApi.defaultServerUrl,
+              phoneOrEmail: phoneOrEmail,
+              password: pass,
+            );
+      if (isClosed) return;
+      loading = false;
+      update();
+      onCustomerLoggedIn?.call(session);
+    } catch (e) {
+      if (isClosed) return;
+      loading = false;
+      error = e.toString().replaceFirst('Exception: ', '');
+      update();
+    }
+  }
+
+  @override
+  void onClose() {
+    emailCtrl.dispose();
+    passCtrl.dispose();
+    custIdentityCtrl.dispose();
+    custPassCtrl.dispose();
+    custNameCtrl.dispose();
+    custEmailCtrl.dispose();
+    custCityCtrl.dispose();
+    super.onClose();
   }
 }
 
-class _SegmentPillButton extends StatelessWidget {
-  const _SegmentPillButton({
-    required this.label,
-    required this.selected,
-    required this.activeColor,
-    required this.onTap,
-    this.icon,
-    this.inactiveColor = PosTheme.slate,
+class LoginScreen extends StatelessWidget {
+  const LoginScreen({
+    super.key,
+    required this.posApi,
+    required this.customerApi,
+    required this.onLoggedIn,
+    required this.onOpenScannerOnly,
+    this.onCustomerLoggedIn,
   });
 
+  final PosApi posApi;
+  final CustomerApi customerApi;
+  final void Function(UserSession session) onLoggedIn;
+  final VoidCallback onOpenScannerOnly;
+  final void Function(CustomerSession session)? onCustomerLoggedIn;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = Get.put(
+      _LoginController(
+        posApi: posApi,
+        customerApi: customerApi,
+        onLoggedIn: onLoggedIn,
+        onCustomerLoggedIn: onCustomerLoggedIn,
+      ),
+    );
+    return GetBuilder<_LoginController>(
+      builder: (_) => Scaffold(
+        backgroundColor: const Color(0xFF03140F),
+        body: Stack(
+          children: [
+            const Positioned.fill(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: [Color(0xFF02150F), Color(0xFF0B2A22), Color(0xFF0F172A)],
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                  ),
+                ),
+              ),
+            ),
+            Positioned(
+              top: -80,
+              right: -40,
+              child: Container(
+                width: 220,
+                height: 220,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: const Color(0xFF10B981).withValues(alpha: 0.12),
+                ),
+              ),
+            ),
+            Positioned(
+              bottom: 80,
+              left: -70,
+              child: Container(
+                width: 180,
+                height: 180,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: const Color(0xFF34D399).withValues(alpha: 0.08),
+                ),
+              ),
+            ),
+            SafeArea(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(18, 18, 18, 28),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 440),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        const SizedBox(height: 8),
+                        const Center(
+                          child: BillBadshahLogo(size: 62, borderRadius: 18),
+                        ),
+                        const SizedBox(height: 14),
+                        const Text(
+                          'BillBadshah POS',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 26,
+                            fontWeight: FontWeight.w900,
+                            letterSpacing: -0.5,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        const Text(
+                          'Counter billing, tables, kitchen aur inventory',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: Color(0xFFA7F3D0),
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(height: 20),
+                        if (onCustomerLoggedIn != null) ...[
+                          Container(
+                            padding: const EdgeInsets.all(4),
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.08),
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(
+                                color: Colors.white.withValues(alpha: 0.12),
+                              ),
+                            ),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: _RolePill(
+                                    icon: HugeIcons.strokeRoundedStore01,
+                                    label: 'Store & Staff',
+                                    selected: !c.authModeCustomer,
+                                    onTap: () => c.switchRole(false),
+                                  ),
+                                ),
+                                const SizedBox(width: 4),
+                                Expanded(
+                                  child: _RolePill(
+                                    icon: HugeIcons.strokeRoundedUserCircle,
+                                    label: 'Customer',
+                                    selected: c.authModeCustomer,
+                                    onTap: () => c.switchRole(true),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 14),
+                        ],
+                        Container(
+                          padding: const EdgeInsets.fromLTRB(18, 20, 18, 18),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(24),
+                            boxShadow: const [
+                              BoxShadow(
+                                color: Color(0x33000000),
+                                blurRadius: 28,
+                                offset: Offset(0, 14),
+                              ),
+                            ],
+                          ),
+                          child: c.authModeCustomer
+                              ? _buildCustomerForm(c)
+                              : _buildStoreStaffForm(c),
+                        ),
+                        if (!c.authModeCustomer) ...[
+                          const SizedBox(height: 12),
+                          Material(
+                            color: Colors.white.withValues(alpha: 0.08),
+                            borderRadius: BorderRadius.circular(18),
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(18),
+                              onTap: onOpenScannerOnly,
+                              child: Container(
+                                padding: const EdgeInsets.all(14),
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(18),
+                                  border: Border.all(
+                                    color: Colors.white.withValues(alpha: 0.12),
+                                  ),
+                                ),
+                                child: const Row(
+                                  children: [
+                                    SizedBox(
+                                      width: 42,
+                                      height: 42,
+                                      child: DecoratedBox(
+                                        decoration: BoxDecoration(
+                                          color: Color(0x3310B981),
+                                          borderRadius: BorderRadius.all(
+                                            Radius.circular(12),
+                                          ),
+                                        ),
+                                        child: Center(
+                                          child: AppIcon(
+                                            HugeIcons.strokeRoundedQrCode,
+                                            color: Color(0xFF6EE7B7),
+                                            size: 20,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    SizedBox(width: 12),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            'Wireless PC Scanner',
+                                            style: TextStyle(
+                                              fontSize: 13.5,
+                                              fontWeight: FontWeight.w900,
+                                              color: Colors.white,
+                                            ),
+                                          ),
+                                          SizedBox(height: 2),
+                                          Text(
+                                            'Phone ko desktop counter se connect karein',
+                                            style: TextStyle(
+                                              fontSize: 11.5,
+                                              color: Color(0xFFA7F3D0),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    AppIcon(
+                                      HugeIcons.strokeRoundedArrowRight01,
+                                      size: 16,
+                                      color: Color(0xFF6EE7B7),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 16),
+                        const SupportContactCard(compact: true),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildStoreStaffForm(_LoginController c) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Text(
+          'Store & Staff Login',
+          style: TextStyle(
+            fontSize: 18,
+            fontWeight: FontWeight.w900,
+            color: PosTheme.ink,
+          ),
+        ),
+        const SizedBox(height: 4),
+        const Text(
+          'Owner, Cashier, Waiter ya Kitchen apna email aur password daalein.',
+          style: TextStyle(fontSize: 12, color: PosTheme.muted, height: 1.35),
+        ),
+        const SizedBox(height: 16),
+        TextField(
+          controller: c.emailCtrl,
+          keyboardType: TextInputType.emailAddress,
+          textInputAction: TextInputAction.next,
+          decoration: _inputDeco(
+            label: 'Email or Registered ID',
+            hint: 'name@store.in',
+            icon: HugeIcons.strokeRoundedMail01,
+          ),
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          controller: c.passCtrl,
+          obscureText: c.obscurePass,
+          textInputAction: TextInputAction.done,
+          onSubmitted: (_) => c.submit(),
+          decoration: _inputDeco(
+            label: 'Password',
+            hint: '••••••••',
+            icon: HugeIcons.strokeRoundedLockPassword,
+            suffix: IconButton(
+              onPressed: c.toggleObscurePass,
+              icon: AppIcon(
+                c.obscurePass
+                    ? HugeIcons.strokeRoundedView
+                    : HugeIcons.strokeRoundedViewOff,
+                size: 18,
+                color: PosTheme.muted,
+              ),
+            ),
+          ),
+        ),
+        if (c.error != null) ...[
+          const SizedBox(height: 12),
+          _errorBanner(c.error!),
+        ],
+        const SizedBox(height: 16),
+        SizedBox(
+          height: 50,
+          child: FilledButton(
+            onPressed: c.loading ? null : c.submit,
+            style: FilledButton.styleFrom(
+              backgroundColor: PosTheme.primary,
+              foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+              ),
+              elevation: 0,
+            ),
+            child: c.loading
+                ? const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2.2,
+                      color: Colors.white,
+                    ),
+                  )
+                : const FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Text(
+                          'Sign In to Counter',
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        SizedBox(width: 8),
+                        AppIcon(
+                          HugeIcons.strokeRoundedArrowRight01,
+                          size: 18,
+                          color: Colors.white,
+                        ),
+                      ],
+                    ),
+                  ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        Container(
+          padding: const EdgeInsets.all(11),
+          decoration: BoxDecoration(
+            color: const Color(0xFFF8FAFC),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: const Row(
+            children: [
+              AppIcon(
+                HugeIcons.strokeRoundedUserGroup,
+                size: 15,
+                color: PosTheme.slate,
+              ),
+              SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Login ke baad role ke hisab se dashboard khulega.',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    color: PosTheme.slate,
+                    height: 1.35,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildCustomerForm(_LoginController c) {
+    final previewName = c.custNameCtrl.text.trim().isNotEmpty
+        ? c.custNameCtrl.text.trim()
+        : (c.custIdentityCtrl.text.trim().isNotEmpty
+            ? c.custIdentityCtrl.text.trim()
+            : 'Customer');
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            CustomerAvatar(
+              name: previewName,
+              serverUrl: ScannerApi.defaultServerUrl,
+              radius: 20,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    c.customerRegister
+                        ? 'Create Customer Account'
+                        : 'Customer Login',
+                    style: const TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w900,
+                      color: PosTheme.ink,
+                    ),
+                  ),
+                  Text(
+                    c.customerRegister
+                        ? 'Bills, udhaar aur nearby stores ke liye account banayein'
+                        : 'Apne bills aur store offers dekhne ke liye sign in karein',
+                    style: const TextStyle(fontSize: 11.5, color: PosTheme.muted),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        Container(
+          padding: const EdgeInsets.all(4),
+          decoration: BoxDecoration(
+            color: const Color(0xFFF1F5F9),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: _MiniSwitch(
+                  label: 'Existing Customer',
+                  selected: !c.customerRegister,
+                  onTap: () {
+                    if (c.customerRegister) c.toggleCustomerRegister();
+                  },
+                ),
+              ),
+              Expanded(
+                child: _MiniSwitch(
+                  label: 'New Registration',
+                  selected: c.customerRegister,
+                  onTap: () {
+                    if (!c.customerRegister) c.toggleCustomerRegister();
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+        if (c.customerRegister) ...[
+          TextField(
+            controller: c.custNameCtrl,
+            textCapitalization: TextCapitalization.words,
+            onChanged: (_) => c.update(),
+            decoration: _inputDeco(
+              label: 'Full Name *',
+              hint: 'e.g. Rajesh Patel',
+              icon: HugeIcons.strokeRoundedUser,
+            ),
+          ),
+          const SizedBox(height: 11),
+        ],
+        TextField(
+          controller: c.custIdentityCtrl,
+          keyboardType: c.customerRegister
+              ? TextInputType.phone
+              : TextInputType.emailAddress,
+          onChanged: (_) => c.update(),
+          decoration: _inputDeco(
+            label: c.customerRegister
+                ? 'Mobile Number *'
+                : 'Mobile Number or Email *',
+            hint: c.customerRegister ? '10-digit mobile' : 'Mobile or Email',
+            icon: HugeIcons.strokeRoundedCall,
+          ),
+        ),
+        const SizedBox(height: 11),
+        if (c.customerRegister) ...[
+          TextField(
+            controller: c.custEmailCtrl,
+            keyboardType: TextInputType.emailAddress,
+            decoration: _inputDeco(
+              label: 'Email (Optional)',
+              hint: 'you@mail.com',
+              icon: HugeIcons.strokeRoundedMail01,
+            ),
+          ),
+          const SizedBox(height: 11),
+          TextField(
+            controller: c.custCityCtrl,
+            textCapitalization: TextCapitalization.words,
+            decoration: _inputDeco(
+              label: 'City (Optional)',
+              hint: 'e.g. Rajkot',
+              icon: HugeIcons.strokeRoundedLocation01,
+            ),
+          ),
+          const SizedBox(height: 11),
+        ],
+        TextField(
+          controller: c.custPassCtrl,
+          obscureText: c.obscureCustPass,
+          textInputAction: TextInputAction.done,
+          onSubmitted: (_) => c.submitCustomer(),
+          decoration: _inputDeco(
+            label: 'Password *',
+            hint: '••••••••',
+            icon: HugeIcons.strokeRoundedLockPassword,
+            suffix: IconButton(
+              onPressed: c.toggleObscureCustPass,
+              icon: AppIcon(
+                c.obscureCustPass
+                    ? HugeIcons.strokeRoundedView
+                    : HugeIcons.strokeRoundedViewOff,
+                size: 18,
+                color: PosTheme.muted,
+              ),
+            ),
+          ),
+        ),
+        if (c.error != null) ...[
+          const SizedBox(height: 12),
+          _errorBanner(c.error!),
+        ],
+        const SizedBox(height: 16),
+        SizedBox(
+          height: 50,
+          child: FilledButton(
+            onPressed: c.loading ? null : c.submitCustomer,
+            style: FilledButton.styleFrom(
+              backgroundColor: PosTheme.ink,
+              foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+              ),
+              elevation: 0,
+            ),
+            child: c.loading
+                ? const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2.2,
+                      color: Colors.white,
+                    ),
+                  )
+                : FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      c.customerRegister
+                          ? 'Create Account & Continue'
+                          : 'Customer Sign In',
+                      style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  InputDecoration _inputDeco({
+    required String label,
+    required String hint,
+    required dynamic icon,
+    Widget? suffix,
+  }) {
+    return InputDecoration(
+      labelText: label,
+      hintText: hint,
+      filled: true,
+      fillColor: const Color(0xFFF8FAFC),
+      isDense: true,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+      prefixIcon: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        child: AppIcon(icon, size: 18, color: PosTheme.slate),
+      ),
+      prefixIconConstraints: const BoxConstraints(minWidth: 42, minHeight: 42),
+      suffixIcon: suffix,
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+        borderSide: const BorderSide(color: PosTheme.border),
+      ),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+        borderSide: const BorderSide(color: PosTheme.border),
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+        borderSide: const BorderSide(color: PosTheme.primary, width: 1.6),
+      ),
+    );
+  }
+
+  Widget _errorBanner(String msg) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFEF2F2),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFFECACA)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Padding(
+            padding: EdgeInsets.only(top: 1),
+            child: AppIcon(
+              HugeIcons.strokeRoundedAlertCircle,
+              size: 16,
+              color: Color(0xFFB91C1C),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              msg,
+              style: const TextStyle(
+                color: Color(0xFFB91C1C),
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _RolePill extends StatelessWidget {
+  const _RolePill({
+    required this.icon,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final dynamic icon;
   final String label;
   final bool selected;
-  final Color activeColor;
-  final Color inactiveColor;
-  final AppIconData? icon;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     return InkWell(
+      borderRadius: BorderRadius.circular(12),
       onTap: onTap,
-      borderRadius: BorderRadius.circular(9),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 160),
-        padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 6),
+        padding: const EdgeInsets.symmetric(vertical: 10),
         decoration: BoxDecoration(
-          color: selected ? activeColor : Colors.transparent,
-          borderRadius: BorderRadius.circular(9),
+          color: selected ? Colors.white : Colors.transparent,
+          borderRadius: BorderRadius.circular(12),
         ),
-        alignment: Alignment.center,
         child: Row(
           mainAxisAlignment: MainAxisAlignment.center,
-          mainAxisSize: MainAxisSize.min,
           children: [
-            if (icon != null) ...[
-              AppIcon(
-                icon!,
-                size: 14,
-                color: selected ? Colors.white : inactiveColor,
-              ),
-              const SizedBox(width: 5),
-            ],
+            AppIcon(
+              icon,
+              size: 15,
+              color: selected ? PosTheme.primaryDark : const Color(0xFFA7F3D0),
+            ),
+            const SizedBox(width: 6),
             Flexible(
               child: Text(
                 label,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  color: selected ? Colors.white : inactiveColor,
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w700,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w800,
+                  color: selected ? PosTheme.ink : Colors.white,
                 ),
               ),
             ),
@@ -1193,86 +841,37 @@ class _SegmentPillButton extends StatelessWidget {
   }
 }
 
-class _CustomerBenefitTile extends StatelessWidget {
-  const _CustomerBenefitTile({
-    required this.icon,
-    required this.title,
-    required this.sub,
-    required this.color,
+class _MiniSwitch extends StatelessWidget {
+  const _MiniSwitch({
+    required this.label,
+    required this.selected,
+    required this.onTap,
   });
 
-  final AppIconData icon;
-  final String title;
-  final String sub;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: color.withValues(alpha: 0.2)),
-      ),
-      child: Column(
-        children: [
-          AppIcon(icon, color: color, size: 18),
-          const SizedBox(height: 3),
-          Text(
-            title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w800,
-              color: PosTheme.ink,
-            ),
-          ),
-          Text(
-            sub,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              fontSize: 9.5,
-              color: PosTheme.slate,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _FeaturePill extends StatelessWidget {
-  const _FeaturePill(this.icon, this.label);
-  final AppIconData icon;
   final String label;
+  final bool selected;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-      decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          AppIcon(icon, color: const Color(0xFF6EE7B7), size: 14),
-          const SizedBox(width: 5),
-          Text(
-            label,
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 11,
-              fontWeight: FontWeight.w600,
-            ),
+    return InkWell(
+      borderRadius: BorderRadius.circular(9),
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: selected ? Colors.white : Colors.transparent,
+          borderRadius: BorderRadius.circular(9),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w800,
+            color: selected ? PosTheme.ink : PosTheme.muted,
           ),
-        ],
+        ),
       ),
     );
   }

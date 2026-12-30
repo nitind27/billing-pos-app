@@ -4,6 +4,7 @@ import '../config/brand_config.dart';
 import '../models/pos_models.dart';
 import '../services/offline_sync_service.dart';
 import '../services/pos_api.dart';
+import '../services/staff_access_store.dart';
 import '../theme/pos_theme.dart';
 import 'alerts_screen.dart';
 import 'bills_screen.dart';
@@ -48,6 +49,7 @@ class MoreMenuScreen extends StatelessWidget {
     final feat =
         session.store?.features ?? const CategoryFeaturesModel();
     final isHosp = VerticalCategoryPreset.forStore(session.store).isHospitality;
+    bool allow(String key) => session.isManagerOrOwner || session.canOpenMenu(key);
     return ListView(
       padding: const EdgeInsets.all(14),
       children: [
@@ -108,6 +110,7 @@ class MoreMenuScreen extends StatelessWidget {
 
         const SizedBox(height: 16),
 
+        if (allow(StaffMenuKeys.bills))
         _MenuTile(
           icon: HugeIcons.strokeRoundedReceiptDollar,
           color: PosTheme.primary,
@@ -125,7 +128,8 @@ class MoreMenuScreen extends StatelessWidget {
             ),
           ),
         ),
-        if (feat.enableTablesKot || feat.enableKdsKitchen || feat.enableOnlineOrders)
+        if (allow(StaffMenuKeys.liveOrders) &&
+            (feat.enableTablesKot || feat.enableKdsKitchen || feat.enableOnlineOrders))
           _MenuTile(
             icon: HugeIcons.strokeRoundedListView,
             color: const Color(0xFFEA580C),
@@ -213,6 +217,7 @@ class MoreMenuScreen extends StatelessWidget {
                 ),
               ),
             ),
+          if (allow(StaffMenuKeys.reports))
           _MenuTile(
             icon: HugeIcons.strokeRoundedAnalytics01,
             color: const Color(0xFF7C3AED),
@@ -260,7 +265,8 @@ class MoreMenuScreen extends StatelessWidget {
           ),
         ],
 
-        if (session.isManagerOrOwner && (isHosp || feat.enableOnlineOrders))
+        if ((session.isManagerOrOwner || allow(StaffMenuKeys.swiggy)) &&
+            (isHosp || feat.enableOnlineOrders))
           _MenuTile(
             icon: HugeIcons.strokeRoundedDeliveryTruck01,
             color: const Color(0xFFEA580C),
@@ -290,7 +296,8 @@ class MoreMenuScreen extends StatelessWidget {
               ),
             ),
           ),
-        if (session.isManagerOrOwner && session.canViewKitchen && (feat.enableKdsKitchen || feat.enableOnlineOrders))
+        if ((session.isManagerOrOwner || allow(StaffMenuKeys.kitchen)) &&
+            (feat.enableKdsKitchen || feat.enableOnlineOrders))
           _MenuTile(
             icon: HugeIcons.strokeRoundedChefHat,
             color: const Color(0xFFE11D48),
@@ -303,8 +310,7 @@ class MoreMenuScreen extends StatelessWidget {
               ),
             ),
           ),
-        if (session.isManagerOrOwner) ...[
-          if (isHosp)
+        if (isHosp && allow(StaffMenuKeys.todayMenu))
             _MenuTile(
               icon: HugeIcons.strokeRoundedQrCode,
               color: const Color(0xFF059669),
@@ -317,6 +323,7 @@ class MoreMenuScreen extends StatelessWidget {
                 ),
               ),
             ),
+        if (session.isManagerOrOwner) ...[
           if (feat.enableTablesKot)
             _MenuTile(
               icon: HugeIcons.strokeRoundedDiningTable,

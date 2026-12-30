@@ -9,6 +9,7 @@ import '../services/pos_api.dart';
 import '../theme/pos_theme.dart';
 import '../widgets/app_icon.dart';
 import '../widgets/customer_avatar.dart';
+import '../widgets/pos_filter_bar.dart';
 import '../widgets/product_thumbnail.dart';
 import 'customer_store_catalog_screen.dart';
 
@@ -246,38 +247,18 @@ class CustomerStoresScreen extends StatelessWidget {
 
             if (c.categories.isNotEmpty) ...[
               const SizedBox(height: 10),
-              SizedBox(
-                height: 42,
-                child: ListView(
-                  scrollDirection: Axis.horizontal,
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.only(right: 6),
-                      child: ChoiceChip(
-                        label: const Text(
-                          'All Stores',
-                          style: TextStyle(fontSize: 11.5),
-                        ),
-                        selected: c.selectedCat == 'ALL',
-                        onSelected: (_) => c.setCategory('ALL'),
-                      ),
-                    ),
-                    ...c.categories.map(
-                      (cat) => Padding(
-                        padding: const EdgeInsets.only(right: 6),
-                        child: ChoiceChip(
-                          label: Text(
-                            cat['shortLabel'] ?? cat['code'] ?? '',
-                            style: const TextStyle(fontSize: 11.5),
-                          ),
-                          selected: c.selectedCat == cat['code'],
-                          onSelected: (_) =>
-                              c.setCategory(cat['code'] ?? 'ALL'),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
+              PosFilterBar<String>(
+                height: 34,
+                activeColor: PosTheme.ink,
+                selected: c.selectedCat,
+                options: [
+                  const PosFilterOption<String>(value: 'ALL', label: 'All Stores'),
+                  ...c.categories.map((cat) => PosFilterOption<String>(
+                        value: (cat['code'] ?? 'ALL').toString(),
+                        label: (cat['shortLabel'] ?? cat['code'] ?? '').toString(),
+                      )),
+                ],
+                onSelected: c.setCategory,
               ),
             ],
 

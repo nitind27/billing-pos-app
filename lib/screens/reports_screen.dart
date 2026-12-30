@@ -7,6 +7,7 @@ import '../services/pos_api.dart';
 import '../theme/pos_theme.dart';
 import '../utils/app_toast.dart';
 import '../widgets/app_icon.dart';
+import '../widgets/pos_filter_bar.dart';
 
 class ReportsController extends GetxController {
   ReportsController({
@@ -135,48 +136,30 @@ class ReportsScreen extends StatelessWidget {
                   horizontal: 12,
                   vertical: 8,
                 ),
-                child: SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: [
-                      ('today', 'Daily (Today)'),
-                      ('yesterday', 'Yesterday'),
-                      ('7d', 'Weekly (7d)'),
-                      ('month', 'Monthly'),
-                      ('year', 'Yearly'),
-                      ('custom', 'Date Range'),
-                    ].map((opt) {
-                      final sel = c.preset == opt.$1;
-                      return Padding(
-                        padding: const EdgeInsets.only(right: 6),
-                        child: ChoiceChip(
-                          visualDensity: VisualDensity.compact,
-                          selected: sel,
-                          selectedColor: PosTheme.primary,
-                          checkmarkColor: Colors.white,
-                          label: Text(
-                            opt.$1 == 'custom' &&
-                                    c.customFrom != null &&
-                                    c.customTo != null
-                                ? '${c.fmtDate(c.customFrom!)}..${c.fmtDate(c.customTo!)}'
-                                : opt.$2,
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w800,
-                              color: sel ? Colors.white : PosTheme.ink,
-                            ),
-                          ),
-                          onSelected: (_) {
-                            if (opt.$1 == 'custom') {
-                              c.pickCustomRange(context);
-                            } else {
-                              c.setPreset(opt.$1);
-                            }
-                          },
-                        ),
-                      );
-                    }).toList(),
-                  ),
+                child: PosFilterBar<String>(
+                  height: 32,
+                  activeColor: PosTheme.primary,
+                  selected: c.preset,
+                  options: [
+                    const PosFilterOption<String>(value: 'today', label: 'Today'),
+                    const PosFilterOption<String>(value: 'yesterday', label: 'Yesterday'),
+                    const PosFilterOption<String>(value: '7d', label: '7 Days'),
+                    const PosFilterOption<String>(value: 'month', label: 'Monthly'),
+                    const PosFilterOption<String>(value: 'year', label: 'Yearly'),
+                    PosFilterOption<String>(
+                      value: 'custom',
+                      label: c.customFrom != null && c.customTo != null
+                          ? '${c.fmtDate(c.customFrom!)}..${c.fmtDate(c.customTo!)}'
+                          : 'Date Range',
+                    ),
+                  ],
+                  onSelected: (v) {
+                    if (v == 'custom') {
+                      c.pickCustomRange(context);
+                    } else {
+                      c.setPreset(v);
+                    }
+                  },
                 ),
               ),
               Expanded(

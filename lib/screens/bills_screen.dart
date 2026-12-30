@@ -12,6 +12,7 @@ import 'return_exchange_screen.dart';
 import '../utils/app_toast.dart';
 import 'package:hugeicons/hugeicons.dart';
 import '../widgets/app_icon.dart';
+import '../widgets/pos_filter_bar.dart';
 
 bool _isThaliOrCombo(String name, [String? category]) {
   final text = '$name ${category ?? ''}'.toLowerCase();
@@ -1083,105 +1084,63 @@ class _BillsController extends GetxController {
                   const SizedBox(height: 10),
                   const Text('Date Range', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: PosTheme.muted)),
                   const SizedBox(height: 6),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 6,
-                    children: [
-                      for (final d in const [
-                        ('TODAY', 'Today'),
-                        ('YESTERDAY', 'Yesterday'),
-                        ('7D', 'Last 7 Days'),
-                        ('ALL', 'All Dates'),
-                      ])
-                        ChoiceChip(
-                          label: Text(d.$2),
-                          selected: dateRange.value == d.$1,
-                          selectedColor: PosTheme.ink,
-                          checkmarkColor: Colors.white,
-                          labelStyle: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            color: dateRange.value == d.$1 ? Colors.white : PosTheme.ink,
-                          ),
-                          onSelected: (_) => setDateRange(d.$1),
-                        ),
+                  PosFilterBar<String>(
+                    height: 32,
+                    activeColor: PosTheme.ink,
+                    selected: dateRange.value,
+                    options: const [
+                      PosFilterOption(value: 'TODAY', label: 'Today'),
+                      PosFilterOption(value: 'YESTERDAY', label: 'Yesterday'),
+                      PosFilterOption(value: '7D', label: 'Last 7 Days'),
+                      PosFilterOption(value: 'ALL', label: 'All Dates'),
                     ],
+                    onSelected: setDateRange,
                   ),
                   const SizedBox(height: 12),
                   const Text('Payment Mode', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: PosTheme.muted)),
                   const SizedBox(height: 6),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 6,
-                    children: [
+                  PosFilterBar<String>(
+                    height: 32,
+                    activeColor: PosTheme.primary,
+                    selected: paymentMode.value,
+                    options: [
                       for (final m in const ['ALL', 'CASH', 'UPI', 'CARD', 'CREDIT', 'SPLIT'])
-                        ChoiceChip(
-                          label: Text(m == 'ALL' ? 'All Pay Modes' : m),
-                          selected: paymentMode.value == m,
-                          selectedColor: PosTheme.primary,
-                          checkmarkColor: Colors.white,
-                          labelStyle: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            color: paymentMode.value == m ? Colors.white : PosTheme.ink,
-                          ),
-                          onSelected: (_) => setPaymentMode(m),
+                        PosFilterOption(
+                          value: m,
+                          label: m == 'ALL' ? 'All Pay Modes' : m,
                         ),
                     ],
+                    onSelected: setPaymentMode,
                   ),
                   const SizedBox(height: 12),
                   const Text('Bill Type & Status', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: PosTheme.muted)),
                   const SizedBox(height: 6),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 6,
-                    children: [
-                      for (final st in const [
-                        ('TAX_ACTIVE', 'Paid Tax Bills'),
-                        ('ESTIMATE', 'Estimates / Quotes'),
-                        ('CANCELLED', 'Cancelled Bills'),
-                        ('ALL', 'Show All'),
-                      ])
-                        ChoiceChip(
-                          label: Text(st.$2),
-                          selected: statusFilter.value == st.$1,
-                          selectedColor: PosTheme.indigo,
-                          checkmarkColor: Colors.white,
-                          labelStyle: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            color: statusFilter.value == st.$1 ? Colors.white : PosTheme.ink,
-                          ),
-                          onSelected: (_) => setStatusFilter(st.$1),
-                        ),
+                  PosFilterBar<String>(
+                    height: 32,
+                    activeColor: PosTheme.indigo,
+                    selected: statusFilter.value,
+                    options: const [
+                      PosFilterOption(value: 'TAX_ACTIVE', label: 'Paid Tax Bills'),
+                      PosFilterOption(value: 'ESTIMATE', label: 'Estimates / Quotes'),
+                      PosFilterOption(value: 'CANCELLED', label: 'Cancelled Bills'),
+                      PosFilterOption(value: 'ALL', label: 'Show All'),
                     ],
+                    onSelected: setStatusFilter,
                   ),
                   const SizedBox(height: 12),
                   const Text('Items & Categories (Thali / Dishes)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: PosTheme.muted)),
                   const SizedBox(height: 6),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 6,
-                    children: [
-                      for (final itemOpt in [
-                        ('ALL', 'All Items'),
-                        ('THALI', 'Thali / Combo'),
-                        ('SINGLE', 'Single Items'),
-                        ...categories.map((c) => (c, c)),
-                      ])
-                        ChoiceChip(
-                          label: Text(itemOpt.$2),
-                          selected: itemFilter.value == itemOpt.$1,
-                          selectedColor: const Color(0xFFD97706),
-                          checkmarkColor: Colors.white,
-                          labelStyle: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            color: itemFilter.value == itemOpt.$1 ? Colors.white : PosTheme.ink,
-                          ),
-                          onSelected: (_) => setItemFilter(itemOpt.$1),
-                        ),
+                  PosFilterBar<String>(
+                    height: 32,
+                    activeColor: const Color(0xFFD97706),
+                    selected: itemFilter.value,
+                    options: [
+                      const PosFilterOption(value: 'ALL', label: 'All Items'),
+                      const PosFilterOption(value: 'THALI', label: 'Thali / Combo'),
+                      const PosFilterOption(value: 'SINGLE', label: 'Single Items'),
+                      ...categories.map((c) => PosFilterOption(value: c, label: c)),
                     ],
+                    onSelected: setItemFilter,
                   ),
                   const SizedBox(height: 16),
                   SizedBox(

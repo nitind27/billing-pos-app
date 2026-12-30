@@ -95,9 +95,19 @@ class BillinPosScannerApp extends StatelessWidget {
           iconButtonTheme: IconButtonThemeData(
             style: IconButton.styleFrom(iconSize: 22),
           ),
-          chipTheme: const ChipThemeData(
-            selectedColor: PosTheme.primarySoft,
-            checkmarkColor: PosTheme.primaryDark,
+          chipTheme: ChipThemeData(
+            selectedColor: PosTheme.ink,
+            checkmarkColor: Colors.white,
+            backgroundColor: Colors.white,
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 0),
+            labelPadding: const EdgeInsets.symmetric(horizontal: 4),
+            side: const BorderSide(color: Color(0xFFE8EDF3)),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+            labelStyle: const TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w700,
+              color: PosTheme.slate,
+            ),
           ),
           useMaterial3: true,
           inputDecorationTheme: InputDecorationTheme(
