@@ -921,57 +921,179 @@ class TablesKotScreenController extends GetxController {
             ),
             const SizedBox(height: 6),
             SizedBox(
-              height: 185,
-              child: ListView.builder(
+              height: 205,
+              child: ListView.separated(
                 itemCount: filteredMenu.length,
+                separatorBuilder: (_, _) => const SizedBox(height: 6),
                 itemBuilder: (_, i) {
                   final p = filteredMenu[i];
                   final qty = selectedMap[p.id] ?? 0;
                   final subTag = p.packSize?.isNotEmpty == true
-                      ? ' · ${p.packSize}'
-                      : '';
-                  return ListTile(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    leading: ProductThumbnail(
-                      serverUrl: session.serverUrl,
-                      imageUrl: p.imageUrl,
-                      size: 42,
-                      borderRadius: 8,
+                      ? '${p.category} · ${p.packSize}'
+                      : p.category;
+                  final foodCol = (p.color ?? '').toLowerCase().contains('non')
+                      ? const Color(0xFFDC2626)
+                      : (p.color ?? '').toLowerCase().contains('egg')
+                      ? const Color(0xFFD97706)
+                      : const Color(0xFF15803D);
+
+                  return Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+                    decoration: BoxDecoration(
+                      color: qty > 0 ? const Color(0xFFFFF7ED) : Colors.white,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: qty > 0
+                            ? const Color(0xFFF97316)
+                            : const Color(0xFFE8EDF3),
+                      ),
                     ),
-                    title: Text(
-                      p.name,
-                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
-                    ),
-                    subtitle: Text(
-                      '${formatInr(p.sellingPrice)} / ${p.unit}$subTag',
-                      style: const TextStyle(fontSize: 11, color: PosTheme.muted),
-                    ),
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
+                    child: Row(
                       children: [
-                        if (qty > 0)
-                          IconButton(
-                            icon: const AppIcon(HugeIcons.strokeRoundedRemoveCircle, size: 20),
-                            onPressed: () {
-                              if (qty <= 1) {
-                                selectedMap.remove(p.id);
-                              } else {
-                                selectedMap[p.id] = qty - 1;
-                              }
-                            },
-                          ),
-                        if (qty > 0)
-                          Text(
-                            formatQtyClean(qty),
-                            style: const TextStyle(fontWeight: FontWeight.bold),
-                          ),
-                        IconButton(
-                          icon: const AppIcon(HugeIcons.strokeRoundedAddCircle, size: 20, color: PosTheme.primary),
-                          onPressed: () {
-                            selectedMap[p.id] = qty + 1;
-                          },
+                        ProductThumbnail(
+                          serverUrl: session.serverUrl,
+                          imageUrl: p.imageUrl,
+                          width: 48,
+                          height: 44,
+                          borderRadius: 9,
                         ),
+                        const SizedBox(width: 9),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                p.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 12.5,
+                                  color: PosTheme.ink,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Row(
+                                children: [
+                                  Container(
+                                    width: 7,
+                                    height: 7,
+                                    decoration: BoxDecoration(
+                                      color: foodCol,
+                                      shape: BoxShape.circle,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 5),
+                                  Expanded(
+                                    child: Text(
+                                      subTag,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 10.5,
+                                        color: PosTheme.muted,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          formatInr(p.sellingPrice),
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w900,
+                            color: Color(0xFF15803D),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        if (qty > 0)
+                          Container(
+                            height: 28,
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFF97316),
+                              borderRadius: BorderRadius.circular(99),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                InkWell(
+                                  borderRadius: BorderRadius.circular(99),
+                                  onTap: () {
+                                    if (qty <= 1) {
+                                      selectedMap.remove(p.id);
+                                    } else {
+                                      selectedMap[p.id] = qty - 1;
+                                    }
+                                  },
+                                  child: const Padding(
+                                    padding: EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+                                    child: AppIcon(
+                                      HugeIcons.strokeRoundedRemove01,
+                                      size: 13,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                ),
+                                Text(
+                                  formatQtyClean(qty),
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w900,
+                                  ),
+                                ),
+                                InkWell(
+                                  borderRadius: BorderRadius.circular(99),
+                                  onTap: () => selectedMap[p.id] = qty + 1,
+                                  child: const Padding(
+                                    padding: EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+                                    child: AppIcon(
+                                      HugeIcons.strokeRoundedAdd01,
+                                      size: 13,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          )
+                        else
+                          InkWell(
+                            borderRadius: BorderRadius.circular(99),
+                            onTap: () => selectedMap[p.id] = 1,
+                            child: Container(
+                              height: 28,
+                              padding: const EdgeInsets.symmetric(horizontal: 10),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFF97316),
+                                borderRadius: BorderRadius.circular(99),
+                              ),
+                              child: const Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  AppIcon(
+                                    HugeIcons.strokeRoundedAddCircle,
+                                    size: 13,
+                                    color: Colors.white,
+                                  ),
+                                  SizedBox(width: 4),
+                                  Text(
+                                    'Add',
+                                    style: TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
                       ],
                     ),
                   );
@@ -1756,9 +1878,9 @@ class TablesKotScreen extends StatelessWidget {
                           style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: PosTheme.ink),
                         ),
                       ),
-                      _FloorLegend(color: const Color(0xFF0F766E), label: 'Vacant'),
+                      _FloorLegend(color: const Color(0xFF0D9488), label: 'Free'),
                       const SizedBox(width: 8),
-                      _FloorLegend(color: const Color(0xFFD97706), label: 'Running'),
+                      _FloorLegend(color: const Color(0xFFEA580C), label: 'Occupied'),
                       const SizedBox(width: 8),
                       _FloorLegend(color: PosTheme.emerald, label: 'Ready'),
                     ],
@@ -1782,25 +1904,30 @@ class TablesKotScreen extends StatelessWidget {
                       c.update();
                     },
                   ),
-                  const SizedBox(height: 12),
-                  GridView.builder(
-                    shrinkWrap: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                      crossAxisCount: 2,
-                      mainAxisSpacing: 10,
-                      crossAxisSpacing: 10,
-                      childAspectRatio: 0.74,
-                    ),
-                    itemCount: filtered.length,
-                    itemBuilder: (_, i) {
-                      final t = filtered[i];
-                      return HospitalityTableCard(
-                        table: t,
-                        onTap: () => c.openTableActionSheet(context, t),
-                        onEdit: session.canBill
-                            ? () => c.openCreateTableSheet(context, editing: t)
-                            : null,
+                  const SizedBox(height: 10),
+                  LayoutBuilder(
+                    builder: (context, constraints) {
+                      final cols = constraints.maxWidth >= 600 ? 3 : 2;
+                      return GridView.builder(
+                        shrinkWrap: true,
+                        physics: const NeverScrollableScrollPhysics(),
+                        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: cols,
+                          mainAxisSpacing: 8,
+                          crossAxisSpacing: 8,
+                          mainAxisExtent: 176,
+                        ),
+                        itemCount: filtered.length,
+                        itemBuilder: (_, i) {
+                          final t = filtered[i];
+                          return HospitalityTableCard(
+                            table: t,
+                            onTap: () => c.openTableActionSheet(context, t),
+                            onEdit: session.canBill
+                                ? () => c.openCreateTableSheet(context, editing: t)
+                                : null,
+                          );
+                        },
                       );
                     },
                   ),

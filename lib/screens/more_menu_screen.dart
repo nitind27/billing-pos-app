@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../config/brand_config.dart';
 import '../models/pos_models.dart';
+import '../services/app_update_service.dart';
 import '../services/offline_sync_service.dart';
 import '../services/pos_api.dart';
 import '../services/staff_access_store.dart';
@@ -431,6 +432,18 @@ class MoreMenuScreen extends StatelessWidget {
               ),
             );
           },
+        ),
+
+        _MenuTile(
+          icon: HugeIcons.strokeRoundedDownload01,
+          color: PosTheme.primary,
+          title: 'App Update (Play Store)',
+          subtitle: 'Check for latest BillBadshah POS version on Google Play',
+          onTap: () => AppUpdateService.checkPlayStoreUpdate(
+            context,
+            force: true,
+            showUpToDateToast: true,
+          ),
         ),
 
         const SizedBox(height: 8),

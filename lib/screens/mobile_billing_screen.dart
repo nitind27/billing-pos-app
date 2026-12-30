@@ -1630,7 +1630,7 @@ class MobileBillingScreen extends StatelessWidget {
                   )
                 : c.listView
                 ? ListView.separated(
-                    padding: const EdgeInsets.fromLTRB(12, 10, 12, 88),
+                    padding: const EdgeInsets.fromLTRB(12, 8, 12, 88),
                     itemCount: c.products.length,
                     separatorBuilder: (_, _) => const SizedBox(height: 8),
                     itemBuilder: (_, idx) {
@@ -1639,60 +1639,157 @@ class MobileBillingScreen extends StatelessWidget {
                       final isSvc = isHosp || isServiceUnitFlutter(p.unit);
                       final out = !isSvc && p.isOutOfStock;
                       final atMax = !isSvc && (out || qtyInCart >= p.stockQty);
-                      return Container(
-                        padding: const EdgeInsets.all(10),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(
-                            color: qtyInCart > 0 ? PosTheme.primary : PosTheme.border,
-                            width: qtyInCart > 0 ? 1.5 : 1,
+                      final dotCol = _foodTypeColor(p.color);
+                      final subText = isHosp
+                          ? (p.packSize?.isNotEmpty == true
+                              ? '${p.category} · ${p.packSize}'
+                              : p.category)
+                          : '${p.category} · ${out ? 'Out' : '${formatQtyClean(p.stockQty)} ${p.unit}'}';
+
+                      return Opacity(
+                        opacity: out ? 0.55 : 1.0,
+                        child: Container(
+                          padding: const EdgeInsets.all(8),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(
+                              color: qtyInCart > 0
+                                  ? (atMax ? PosTheme.amber : const Color(0xFFF97316))
+                                  : const Color(0xFFE8EDF3),
+                              width: qtyInCart > 0 ? 1.5 : 1,
+                            ),
+                            boxShadow: const [
+                              BoxShadow(
+                                color: Color(0x080F172A),
+                                blurRadius: 8,
+                                offset: Offset(0, 2),
+                              ),
+                            ],
                           ),
-                        ),
-                        child: Row(
-                          children: [
-                            ProductThumbnail(
-                              serverUrl: session.serverUrl,
-                              imageUrl: p.imageUrl,
-                              size: 44,
-                              borderRadius: 10,
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(p.name, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5)),
-                                  Text(
-                                    isHosp
-                                        ? '${formatInr(p.sellingPrice)} / ${p.unit} • GST ${p.gstRate.toInt()}%'
-                                        : '${formatInr(p.sellingPrice)} / ${p.unit} • Stock: ${formatQtyClean(p.stockQty)} • GST ${p.gstRate.toInt()}%',
-                                    style: const TextStyle(fontSize: 11, color: PosTheme.muted),
-                                  ),
-                                ],
+                          child: Row(
+                            children: [
+                              ProductThumbnail(
+                                serverUrl: session.serverUrl,
+                                imageUrl: p.imageUrl,
+                                width: 72,
+                                height: 60,
+                                borderRadius: 11,
                               ),
-                            ),
-                            if (qtyInCart > 0)
-                              Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  IconButton(
-                                    icon: const AppIcon(HugeIcons.strokeRoundedRemoveCircle, color: PosTheme.primary),
-                                    onPressed: () => c.setCartQty(p.id, qtyInCart - 1),
-                                  ),
-                                  Text(formatQtyClean(qtyInCart), style: const TextStyle(fontWeight: FontWeight.bold)),
-                                  IconButton(
-                                    icon: const AppIcon(HugeIcons.strokeRoundedAddCircle, color: PosTheme.primary),
-                                    onPressed: atMax ? null : () => c.addToCart(p, 1),
-                                  ),
-                                ],
-                              )
-                            else
-                              FilledButton.tonal(
-                                onPressed: atMax ? null : () => c.addToCart(p, 1),
-                                child: Text(out ? 'Out' : '+ Add'),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      p.name,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w800,
+                                        fontSize: 13.5,
+                                        color: PosTheme.ink,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 3),
+                                    Row(
+                                      children: [
+                                        _FoodDotBadge(color: dotCol),
+                                        const SizedBox(width: 5),
+                                        Expanded(
+                                          child: Text(
+                                            subText,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              fontSize: 11,
+                                              color: PosTheme.muted,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Row(
+                                      children: [
+                                        Text(
+                                          formatInr(p.sellingPrice),
+                                          style: const TextStyle(
+                                            fontSize: 14,
+                                            fontWeight: FontWeight.w900,
+                                            color: Color(0xFF15803D),
+                                          ),
+                                        ),
+                                        if (p.mrp > p.sellingPrice) ...[
+                                          const SizedBox(width: 6),
+                                          Text(
+                                            formatInr(p.mrp),
+                                            style: const TextStyle(
+                                              fontSize: 10.5,
+                                              color: PosTheme.muted,
+                                              decoration: TextDecoration.lineThrough,
+                                            ),
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                  ],
+                                ),
                               ),
-                          ],
+                              const SizedBox(width: 8),
+                              if (qtyInCart > 0)
+                                _CartQtyCapsule(
+                                  qtyText: formatQtyClean(qtyInCart),
+                                  atMax: atMax,
+                                  onMinus: () => c.setCartQty(p.id, qtyInCart - 1),
+                                  onPlus: atMax ? null : () => c.addToCart(p, 1),
+                                )
+                              else
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    if (!out &&
+                                        (p.allowDecimalQty ||
+                                            MobileBillingScreenController.isWeightUnit(
+                                              p.unit,
+                                            )))
+                                      Padding(
+                                        padding: const EdgeInsets.only(right: 5),
+                                        child: InkWell(
+                                          onTap: () =>
+                                              c.openWeightPriceSheet(context, p),
+                                          borderRadius: BorderRadius.circular(8),
+                                          child: Container(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 7,
+                                              vertical: 6,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: PosTheme.amberSoft,
+                                              borderRadius: BorderRadius.circular(8),
+                                              border: Border.all(color: PosTheme.amber),
+                                            ),
+                                            child: const Text(
+                                              '₹/g',
+                                              style: TextStyle(
+                                                fontSize: 10.5,
+                                                fontWeight: FontWeight.w800,
+                                                color: PosTheme.amber,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    _MenuAddPill(
+                                      out: out,
+                                      onTap: atMax ? null : () => c.addToCart(p, 1),
+                                    ),
+                                  ],
+                                ),
+                            ],
+                          ),
                         ),
                       );
                     },
@@ -1700,276 +1797,219 @@ class MobileBillingScreen extends StatelessWidget {
                 : LayoutBuilder(
                     builder: (context, constraints) {
                       final cols = constraints.maxWidth >= 600 ? 3 : 2;
-                      final ratio = constraints.maxWidth >= 600 ? 1.18 : 1.02;
                       return GridView.builder(
-                        padding: const EdgeInsets.fromLTRB(10, 8, 10, 72),
+                        padding: const EdgeInsets.fromLTRB(10, 8, 10, 80),
                         gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                           crossAxisCount: cols,
-                          mainAxisSpacing: 8,
-                          crossAxisSpacing: 8,
-                          childAspectRatio: ratio,
+                          mainAxisSpacing: 9,
+                          crossAxisSpacing: 9,
+                          mainAxisExtent: isHosp ? 202 : 206,
                         ),
-                    itemCount: c.products.length,
-                    itemBuilder: (_, idx) {
-                      final p = c.products[idx];
-                      final qtyInCart = c.cartQtyFor(p.id);
-                      final isSvc = isHosp || isServiceUnitFlutter(p.unit);
-                      final out = !isSvc && p.isOutOfStock;
-                      final atMax = !isSvc && (out || qtyInCart >= p.stockQty);
-                      return Opacity(
-                        opacity: out ? 0.52 : 1.0,
-                        child: InkWell(
-                          onTap: atMax ? null : () => c.addToCart(p, 1),
-                          borderRadius: BorderRadius.circular(16),
-                          child: Container(
-                            padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
-                            decoration: BoxDecoration(
-                              color: Colors.white,
-                              borderRadius: BorderRadius.circular(14),
-                              border: Border.all(
-                                color: qtyInCart > 0
-                                    ? (atMax ? PosTheme.amber : PosTheme.primary)
-                                    : PosTheme.border,
-                                width: qtyInCart > 0 ? 1.8 : 1,
-                              ),
-                            ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Flexible(
+                        itemCount: c.products.length,
+                        itemBuilder: (_, idx) {
+                          final p = c.products[idx];
+                          final qtyInCart = c.cartQtyFor(p.id);
+                          final isSvc = isHosp || isServiceUnitFlutter(p.unit);
+                          final out = !isSvc && p.isOutOfStock;
+                          final atMax = !isSvc && (out || qtyInCart >= p.stockQty);
+                          final dotCol = _foodTypeColor(p.color);
+                          final subLabel = isHosp
+                              ? (p.packSize?.isNotEmpty == true
+                                  ? '${p.category} · ${p.packSize}'
+                                  : p.category)
+                              : (out
+                                  ? 'Out of stock'
+                                  : '${p.category} · ${formatQtyClean(p.stockQty)} ${p.unit}');
+
+                          return Opacity(
+                            opacity: out ? 0.54 : 1.0,
+                            child: InkWell(
+                              onTap: atMax ? null : () => c.addToCart(p, 1),
+                              borderRadius: BorderRadius.circular(16),
+                              child: Container(
+                                padding: const EdgeInsets.all(8),
+                                decoration: BoxDecoration(
+                                  color: Colors.white,
+                                  borderRadius: BorderRadius.circular(16),
+                                  border: Border.all(
+                                    color: qtyInCart > 0
+                                        ? (atMax
+                                            ? PosTheme.amber
+                                            : const Color(0xFFF97316))
+                                        : const Color(0xFFE8EDF3),
+                                    width: qtyInCart > 0 ? 1.6 : 1,
+                                  ),
+                                  boxShadow: const [
+                                    BoxShadow(
+                                      color: Color(0x0A0F172A),
+                                      blurRadius: 10,
+                                      offset: Offset(0, 3),
+                                    ),
+                                  ],
+                                ),
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
-                                  mainAxisSize: MainAxisSize.min,
                                   children: [
-                                  Row(
-                                    mainAxisAlignment:
-                                        MainAxisAlignment.spaceBetween,
-                                    children: [
-                                      Expanded(
-                                        child: Text(
-                                          p.category,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(
-                                            fontSize: 10,
-                                            fontWeight: FontWeight.w700,
-                                            color: PosTheme.muted,
-                                          ),
+                                    // Full-width Dish / Product Image
+                                    SizedBox(
+                                      width: double.infinity,
+                                      height: 98,
+                                      child: LayoutBuilder(
+                                        builder: (_, imgBox) => ProductThumbnail(
+                                          serverUrl: session.serverUrl,
+                                          imageUrl: p.imageUrl,
+                                          width: imgBox.maxWidth,
+                                          height: 98,
+                                          borderRadius: 11,
                                         ),
                                       ),
-                                      if (!isHosp)
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 6,
-                                            vertical: 2,
-                                          ),
-                                          decoration: BoxDecoration(
-                                            color: out
-                                                ? const Color(0xFFFEE2E2)
-                                                : p.isLowStock
-                                                ? PosTheme.amberSoft
-                                                : PosTheme.emeraldSoft,
-                                            borderRadius: BorderRadius.circular(6),
-                                          ),
-                                          child: Text(
-                                            isSvc
-                                                ? 'Service'
-                                                : out
-                                                ? 'Out'
-                                                : '${formatQtyClean(p.stockQty)} ${p.unit}',
-                                            style: TextStyle(
-                                              fontSize: 9.5,
-                                              fontWeight: FontWeight.w800,
-                                                color: out
-                                                    ? PosTheme.dangerDark
-                                                    : p.isLowStock
-                                                    ? PosTheme.amber
-                                                    : PosTheme.emerald,
-                                            ),
-                                          ),
-                                        ),
-                                    ],
-                                  ),
-                                  const SizedBox(height: 6),
-                                  Row(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      ProductThumbnail(
-                                        serverUrl: session.serverUrl,
-                                        imageUrl: p.imageUrl,
-                                        size: 38,
-                                        borderRadius: 9,
-                                      ),
-                                      const SizedBox(width: 8),
-                                      Expanded(
-                                        child: Text(
-                                          p.name,
-                                          maxLines: 2,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(
-                                            fontSize: 12.5,
-                                            fontWeight: FontWeight.w700,
-                                            color: PosTheme.ink,
-                                            height: 1.2,
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                  if ((p.packSize ?? (session.store?.features.hasSizeColor == true ? p.size : null)) != null)
+                                    ),
+                                    const SizedBox(height: 8),
+                                    // Bold Dish Name
                                     Text(
-                                      p.packSize ?? (session.store?.features.hasSizeColor == true ? p.size ?? '' : ''),
+                                      p.name,
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: const TextStyle(
-                                        fontSize: 10.5,
-                                        color: PosTheme.muted,
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w800,
+                                        color: PosTheme.ink,
+                                        height: 1.15,
                                       ),
                                     ),
-                                ],
-                              ),
-                              ),
-                              Row(
-                                mainAxisAlignment:
-                                    MainAxisAlignment.spaceBetween,
-                                crossAxisAlignment: CrossAxisAlignment.end,
-                                children: [
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      mainAxisSize: MainAxisSize.min,
+                                    const SizedBox(height: 4),
+                                    // Food Dot + Category / Portion / Stock
+                                    Row(
                                       children: [
-                                        Text(
-                                          formatInr(p.sellingPrice),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(
-                                            fontSize: 14.5,
-                                            fontWeight: FontWeight.w900,
-                                            color: PosTheme.ink,
-                                          ),
-                                        ),
-                                        if (p.mrp > p.sellingPrice)
-                                          Text(
-                                            formatInr(p.mrp),
+                                        _FoodDotBadge(color: dotCol),
+                                        const SizedBox(width: 5),
+                                        Expanded(
+                                          child: Text(
+                                            subLabel,
                                             maxLines: 1,
                                             overflow: TextOverflow.ellipsis,
                                             style: const TextStyle(
-                                              fontSize: 10,
+                                              fontSize: 11,
+                                              fontWeight: FontWeight.w600,
                                               color: PosTheme.muted,
-                                              decoration:
-                                                  TextDecoration.lineThrough,
                                             ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const Spacer(),
+                                    // Tight Price + Vibrant Add Pill Row
+                                    Row(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.spaceBetween,
+                                      crossAxisAlignment: CrossAxisAlignment.center,
+                                      children: [
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Text(
+                                                formatInr(p.sellingPrice),
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: const TextStyle(
+                                                  fontSize: 14.5,
+                                                  fontWeight: FontWeight.w900,
+                                                  color: Color(0xFF15803D),
+                                                ),
+                                              ),
+                                              if (p.mrp > p.sellingPrice)
+                                                Text(
+                                                  formatInr(p.mrp),
+                                                  maxLines: 1,
+                                                  overflow: TextOverflow.ellipsis,
+                                                  style: const TextStyle(
+                                                    fontSize: 9.5,
+                                                    color: PosTheme.muted,
+                                                    decoration:
+                                                        TextDecoration.lineThrough,
+                                                  ),
+                                                ),
+                                            ],
+                                          ),
+                                        ),
+                                        const SizedBox(width: 4),
+                                        if (qtyInCart > 0)
+                                          _CartQtyCapsule(
+                                            qtyText: formatQtyClean(qtyInCart),
+                                            atMax: atMax,
+                                            onMinus: () =>
+                                                c.setCartQty(p.id, qtyInCart - 1),
+                                            onPlus: atMax
+                                                ? null
+                                                : () => c.addToCart(p, 1),
+                                          )
+                                        else
+                                          Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              if (!out &&
+                                                  (p.allowDecimalQty ||
+                                                      MobileBillingScreenController
+                                                          .isWeightUnit(p.unit)))
+                                                Padding(
+                                                  padding: const EdgeInsets.only(
+                                                    right: 4,
+                                                  ),
+                                                  child: InkWell(
+                                                    onTap: () => c
+                                                        .openWeightPriceSheet(
+                                                          context,
+                                                          p,
+                                                        ),
+                                                    borderRadius:
+                                                        BorderRadius.circular(7),
+                                                    child: Container(
+                                                      padding:
+                                                          const EdgeInsets.symmetric(
+                                                            horizontal: 5,
+                                                            vertical: 4,
+                                                          ),
+                                                      decoration: BoxDecoration(
+                                                        color: PosTheme.amberSoft,
+                                                        borderRadius:
+                                                            BorderRadius.circular(
+                                                              7,
+                                                            ),
+                                                        border: Border.all(
+                                                          color: PosTheme.amber,
+                                                        ),
+                                                      ),
+                                                      child: const Text(
+                                                        '₹/g',
+                                                        style: TextStyle(
+                                                          fontSize: 9.5,
+                                                          fontWeight:
+                                                              FontWeight.w800,
+                                                          color: PosTheme.amber,
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ),
+                                              _MenuAddPill(
+                                                out: out,
+                                                onTap: atMax
+                                                    ? null
+                                                    : () => c.addToCart(p, 1),
+                                              ),
+                                            ],
                                           ),
                                       ],
                                     ),
-                                  ),
-                                  const SizedBox(width: 4),
-                                  if (qtyInCart > 0)
-                                    Container(
-                                      decoration: BoxDecoration(
-                                        color: atMax ? PosTheme.amber : PosTheme.primary,
-                                        borderRadius: BorderRadius.circular(10),
-                                      ),
-                                      child: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          InkWell(
-                                            onTap: () =>
-                                                c.setCartQty(p.id, qtyInCart - 1),
-                                            child: const Padding(
-                                              padding: EdgeInsets.symmetric(
-                                                horizontal: 7,
-                                                vertical: 5,
-                                              ),
-                                              child: AppIcon(
-                                                HugeIcons.strokeRoundedRemove01,
-                                                color: Colors.white,
-                                                size: 14,
-                                              ),
-                                            ),
-                                          ),
-                                          Text(
-                                            formatQtyClean(qtyInCart),
-                                            style: const TextStyle(
-                                              color: Colors.white,
-                                              fontSize: 12,
-                                              fontWeight: FontWeight.bold,
-                                            ),
-                                          ),
-                                          InkWell(
-                                            onTap: atMax ? null : () => c.addToCart(p, 1),
-                                            child: Padding(
-                                              padding: const EdgeInsets.symmetric(
-                                                horizontal: 7,
-                                                vertical: 5,
-                                              ),
-                                              child: AppIcon(
-                                                HugeIcons.strokeRoundedAdd01,
-                                                color: atMax
-                                                    ? Colors.white38
-                                                    : Colors.white,
-                                                size: 14,
-                                              ),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    )
-                                  else ...[
-                                    if (!out && (p.allowDecimalQty || MobileBillingScreenController.isWeightUnit(p.unit)))
-                                      Padding(
-                                        padding: const EdgeInsets.only(right: 4),
-                                        child: InkWell(
-                                          onTap: () => c.openWeightPriceSheet(context, p),
-                                          borderRadius: BorderRadius.circular(7),
-                                          child: Container(
-                                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-                                            decoration: BoxDecoration(
-                                              color: PosTheme.amberSoft,
-                                              borderRadius: BorderRadius.circular(7),
-                                              border: Border.all(color: PosTheme.amber),
-                                            ),
-                                            child: const Text(
-                                              '₹/g',
-                                              style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: PosTheme.amber),
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 10,
-                                        vertical: 5,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: out
-                                            ? PosTheme.bg
-                                            : PosTheme.primarySoft,
-                                        borderRadius: BorderRadius.circular(8),
-                                      ),
-                                      child: Text(
-                                        out ? '—' : '+ Add',
-                                        style: TextStyle(
-                                          fontSize: 11,
-                                          fontWeight: FontWeight.w800,
-                                          color: out
-                                              ? PosTheme.muted
-                                              : PosTheme.primary,
-                                        ),
-                                      ),
-                                    ),
                                   ],
-                                ],
+                                ),
                               ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    );
-                    },
+                            ),
+                          );
+                        },
                       );
                     },
                   ),
@@ -3745,6 +3785,153 @@ class _CheckoutSheet extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+}
+
+Color _foodTypeColor(String? foodType) {
+  final t = (foodType ?? '').trim().toLowerCase();
+  if (t.contains('non')) return const Color(0xFFDC2626);
+  if (t.contains('egg')) return const Color(0xFFD97706);
+  return const Color(0xFF15803D);
+}
+
+class _FoodDotBadge extends StatelessWidget {
+  const _FoodDotBadge({required this.color});
+
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 12,
+      height: 12,
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(3.5),
+        border: Border.all(color: color, width: 1),
+      ),
+      alignment: Alignment.center,
+      child: Container(
+        width: 5.5,
+        height: 5.5,
+        decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+      ),
+    );
+  }
+}
+
+class _MenuAddPill extends StatelessWidget {
+  const _MenuAddPill({required this.out, required this.onTap});
+
+  final bool out;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(99),
+      child: Container(
+        height: 30,
+        padding: const EdgeInsets.symmetric(horizontal: 11),
+        decoration: BoxDecoration(
+          color: out ? PosTheme.bg : const Color(0xFFF97316),
+          borderRadius: BorderRadius.circular(99),
+          boxShadow: out
+              ? null
+              : const [
+                  BoxShadow(
+                    color: Color(0x28F97316),
+                    blurRadius: 6,
+                    offset: Offset(0, 2),
+                  ),
+                ],
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (!out) ...[
+              const AppIcon(
+                HugeIcons.strokeRoundedAddCircle,
+                size: 13.5,
+                color: Colors.white,
+              ),
+              const SizedBox(width: 4),
+            ],
+            Text(
+              out ? 'Out' : 'Add',
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w800,
+                color: out ? PosTheme.muted : Colors.white,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _CartQtyCapsule extends StatelessWidget {
+  const _CartQtyCapsule({
+    required this.qtyText,
+    required this.atMax,
+    required this.onMinus,
+    required this.onPlus,
+  });
+
+  final String qtyText;
+  final bool atMax;
+  final VoidCallback onMinus;
+  final VoidCallback? onPlus;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      height: 30,
+      decoration: BoxDecoration(
+        color: atMax ? PosTheme.amber : const Color(0xFFF97316),
+        borderRadius: BorderRadius.circular(99),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          InkWell(
+            borderRadius: BorderRadius.circular(99),
+            onTap: onMinus,
+            child: const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 7, vertical: 6),
+              child: AppIcon(
+                HugeIcons.strokeRoundedRemove01,
+                color: Colors.white,
+                size: 13.5,
+              ),
+            ),
+          ),
+          Text(
+            qtyText,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 11.5,
+              fontWeight: FontWeight.w900,
+            ),
+          ),
+          InkWell(
+            borderRadius: BorderRadius.circular(99),
+            onTap: onPlus,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 6),
+              child: AppIcon(
+                HugeIcons.strokeRoundedAdd01,
+                color: atMax ? Colors.white38 : Colors.white,
+                size: 13.5,
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

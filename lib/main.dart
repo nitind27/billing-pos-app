@@ -10,6 +10,7 @@ import 'screens/login_screen.dart';
 import 'screens/pair_screen.dart';
 import 'screens/pos_home_shell.dart';
 import 'screens/scanner_screen.dart';
+import 'services/app_update_service.dart';
 import 'services/customer_api.dart';
 import 'services/pos_api.dart';
 import 'theme/pos_theme.dart';
@@ -189,6 +190,9 @@ class _PosAppRoot extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final controller = Get.put(AppRootController(), permanent: true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      AppUpdateService.checkPlayStoreUpdate(context);
+    });
     return Obx(() {
       if (controller.loading.value) {
         return const Scaffold(
