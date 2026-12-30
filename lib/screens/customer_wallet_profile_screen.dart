@@ -1,6 +1,8 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:get/get.dart';
+import 'package:hugeicons/hugeicons.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -11,11 +13,12 @@ import '../models/pos_models.dart';
 import '../services/customer_api.dart';
 import '../services/pos_api.dart';
 import '../theme/pos_theme.dart';
+import '../utils/app_toast.dart';
+import '../widgets/app_icon.dart';
 import '../widgets/customer_avatar.dart';
 
-class CustomerWalletScreen extends StatefulWidget {
-  const CustomerWalletScreen({
-    super.key,
+class CustomerWalletController extends GetxController {
+  CustomerWalletController({
     required this.customerApi,
     required this.session,
     required this.onSessionUpdated,
@@ -25,48 +28,43 @@ class CustomerWalletScreen extends StatefulWidget {
   final CustomerSession session;
   final ValueChanged<CustomerSession> onSessionUpdated;
 
-  @override
-  State<CustomerWalletScreen> createState() => _CustomerWalletScreenState();
-}
-
-class _CustomerWalletScreenState extends State<CustomerWalletScreen> {
-  List<CustomerKhataStoreCard> _khata = [];
-  List<StoreReminderModel> _reminders = [];
-  bool _loading = true;
-  String? _error;
+  List<CustomerKhataStoreCard> khata = [];
+  List<StoreReminderModel> reminders = [];
+  bool loading = true;
+  String? error;
 
   @override
-  void initState() {
-    super.initState();
-    _load();
+  void onInit() {
+    super.onInit();
+    load();
   }
 
-  Future<void> _load() async {
-    setState(() {
-      _loading = _khata.isEmpty;
-      _error = null;
-    });
+  Future<void> load() async {
+    loading = khata.isEmpty;
+    error = null;
+    update();
     try {
-      final res = await widget.customerApi.fetchBillsAndKhata(widget.session);
-      if (!mounted) return;
-      widget.onSessionUpdated(widget.session.copyWith(summary: res.summary));
-      setState(() {
-        _khata = res.khataStores;
-        _reminders = res.reminders;
-      });
+      final res = await customerApi.fetchBillsAndKhata(session);
+      if (isClosed) return;
+      onSessionUpdated(session.copyWith(summary: res.summary));
+      khata = res.khataStores;
+      reminders = res.reminders;
     } on PosApiException catch (e) {
-      if (mounted) setState(() => _error = e.message);
+      if (!isClosed) error = e.message;
     } catch (_) {
-      if (mounted) setState(() => _error = 'Failed to load Khata & loyalty.');
+      if (!isClosed) error = 'Failed to load Khata & loyalty.';
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (!isClosed) {
+        loading = false;
+        update();
+      }
     }
   }
 
-  void _showPayDueDialog(CustomerKhataStoreCard card) {
+  void showPayDueDialog(BuildContext context, CustomerKhataStoreCard card) {
     final upiId = card.upiId ?? '';
     final upiUri =
-        'upi://pay?pa=${Uri.encodeComponent(upiId)}&pn=${Uri.encodeComponent(card.upiName ?? card.storeName)}&am=${card.balanceDue.toStringAsFixed(2)}&cu=INR&tn=${Uri.encodeComponent("Khata Payment - ${widget.session.customer.phone}")}';
+        'upi://pay?pa=${Uri.encodeComponent(upiId)}&pn=${Uri.encodeComponent(card.upiName ?? card.storeName)}&am=${card.balanceDue.toStringAsFixed(2)}&cu=INR&tn=${Uri.encodeComponent("Khata Payment - ${session.customer.phone}")}';
     showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -91,7 +89,10 @@ class _CustomerWalletScreenState extends State<CustomerWalletScreen> {
           FilledButton(
             onPressed: () {
               Navigator.pop(ctx);
-              launchUrl(Uri.parse(upiUri), mode: LaunchMode.externalApplication);
+              launchUrl(
+                Uri.parse(upiUri),
+                mode: LaunchMode.externalApplication,
+              );
             },
             child: const Text('Open UPI App'),
           ),
@@ -99,173 +100,220 @@ class _CustomerWalletScreenState extends State<CustomerWalletScreen> {
       ),
     );
   }
+}
+
+class CustomerWalletScreen extends StatelessWidget {
+  const CustomerWalletScreen({
+    super.key,
+    required this.customerApi,
+    required this.session,
+    required this.onSessionUpdated,
+  });
+
+  final CustomerApi customerApi;
+  final CustomerSession session;
+  final ValueChanged<CustomerSession> onSessionUpdated;
 
   @override
   Widget build(BuildContext context) {
-    if (_loading) return const Center(child: CircularProgressIndicator());
-    if (_error != null) {
-      return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(_error!),
-            const SizedBox(height: 8),
-            FilledButton(onPressed: _load, child: const Text('Retry')),
-          ],
-        ),
-      );
-    }
+    return GetBuilder<CustomerWalletController>(
+      global: false,
+      init: CustomerWalletController(
+        customerApi: customerApi,
+        session: session,
+        onSessionUpdated: onSessionUpdated,
+      ),
+      builder: (c) {
+        if (c.loading) return const Center(child: CircularProgressIndicator());
+        if (c.error != null) {
+          return Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(c.error!),
+                const SizedBox(height: 8),
+                FilledButton(onPressed: c.load, child: const Text('Retry')),
+              ],
+            ),
+          );
+        }
 
-    final s = widget.session.summary;
-    return RefreshIndicator(
-      onRefresh: _load,
-      child: ListView(
-        padding: const EdgeInsets.all(14),
-        children: [
-          Row(
+        final s = session.summary;
+        return RefreshIndicator(
+          onRefresh: c.load,
+          child: ListView(
+            padding: const EdgeInsets.all(14),
             children: [
-              Expanded(
-                child: _WalletTile(
-                  label: 'Total Loyalty Points',
-                  value: '${s.totalLoyaltyPoints} pts',
-                  color: PosTheme.indigo,
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: _WalletTile(
-                  label: 'Total Khata Due',
-                  value: formatInr(s.totalBalanceDue),
-                  color: s.totalBalanceDue > 0 ? PosTheme.danger : PosTheme.emerald,
-                ),
-              ),
-            ],
-          ),
-          if (_reminders.isNotEmpty) ...[
-            const SizedBox(height: 14),
-            Text(
-              'Store Notices for You (${_reminders.length})',
-              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
-            ),
-            const SizedBox(height: 6),
-            ..._reminders.map(
-              (r) => Card(
-                margin: const EdgeInsets.only(bottom: 8),
-                color: PosTheme.amberSoft,
-                child: ListTile(
-                  leading: const Icon(Icons.notifications_active_rounded, color: PosTheme.amber),
-                  title: Text(
-                    '${r.storeName ?? "Store"}: ${r.title}',
-                    style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+              Row(
+                children: [
+                  Expanded(
+                    child: _WalletTile(
+                      label: 'Total Loyalty Points',
+                      value: '${s.totalLoyaltyPoints} pts',
+                      color: PosTheme.indigo,
+                    ),
                   ),
-                  subtitle: Text(r.message, style: const TextStyle(fontSize: 12)),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: _WalletTile(
+                      label: 'Total Khata Due',
+                      value: formatInr(s.totalBalanceDue),
+                      color: s.totalBalanceDue > 0
+                          ? PosTheme.danger
+                          : PosTheme.emerald,
+                    ),
+                  ),
+                ],
+              ),
+              if (c.reminders.isNotEmpty) ...[
+                const SizedBox(height: 14),
+                Text(
+                  'Store Notices for You (${c.reminders.length})',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: 14,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                ...c.reminders.map(
+                  (r) => Card(
+                    margin: const EdgeInsets.only(bottom: 8),
+                    color: PosTheme.amberSoft,
+                    child: ListTile(
+                      leading: const AppIcon(
+                        HugeIcons.strokeRoundedNotification02,
+                        color: PosTheme.amber,
+                      ),
+                      title: Text(
+                        '${r.storeName ?? "Store"}: ${r.title}',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 13,
+                        ),
+                      ),
+                      subtitle: Text(
+                        r.message,
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 14),
+              Text(
+                'Store-wise Loyalty & Credit Book (${c.khata.length})',
+                style: const TextStyle(
+                  fontWeight: FontWeight.w800,
+                  fontSize: 14,
                 ),
               ),
-            ),
-          ],
-          const SizedBox(height: 14),
-          Text(
-            'Store-wise Loyalty & Credit Book (${_khata.length})',
-            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
-          ),
-          const SizedBox(height: 8),
-          if (_khata.isEmpty)
-            const Card(
-              child: Padding(
-                padding: EdgeInsets.all(24),
-                child: Text(
-                  'No store accounts yet. Place an order or give your contact number at checkout!',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: PosTheme.muted),
-                ),
-              ),
-            )
-          else
-            ..._khata.map(
-              (card) => Card(
-                margin: const EdgeInsets.only(bottom: 10),
-                child: Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
+              const SizedBox(height: 8),
+              if (c.khata.isEmpty)
+                const Card(
+                  child: Padding(
+                    padding: EdgeInsets.all(24),
+                    child: Text(
+                      'No store accounts yet. Place an order or give your contact number at checkout!',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: PosTheme.muted),
+                    ),
+                  ),
+                )
+              else
+                ...c.khata.map(
+                  (card) => Card(
+                    margin: const EdgeInsets.only(bottom: 10),
+                    child: Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Expanded(
-                            child: Text(
-                              card.storeName,
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w800,
-                                fontSize: 14,
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  card.storeName,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w800,
+                                    fontSize: 14,
+                                  ),
+                                ),
                               ),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 3,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: PosTheme.indigo.withValues(alpha: 0.1),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Text(
+                                  '${card.loyaltyPoints} pts',
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w800,
+                                    color: PosTheme.indigo,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            '${card.visitCount} visits • Total Billed ${formatInr(card.totalBilled)} • Paid ${formatInr(card.totalPaid)}',
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              color: PosTheme.slate,
                             ),
                           ),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 3,
-                            ),
-                            decoration: BoxDecoration(
-                              color: PosTheme.indigo.withValues(alpha: 0.1),
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            child: Text(
-                              '${card.loyaltyPoints} pts',
-                              style: const TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w800,
-                                color: PosTheme.indigo,
-                              ),
+                          const SizedBox(height: 8),
+                          SizedBox(
+                            width: double.infinity,
+                            child: Wrap(
+                              alignment: WrapAlignment.spaceBetween,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              spacing: 8,
+                              runSpacing: 6,
+                              children: [
+                                Text(
+                                  card.balanceDue > 0
+                                      ? 'Due: ${formatInr(card.balanceDue)}'
+                                      : 'No Pending Due',
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w900,
+                                    color: card.balanceDue > 0
+                                        ? PosTheme.danger
+                                        : PosTheme.emerald,
+                                  ),
+                                ),
+                                if (card.balanceDue > 0 &&
+                                    card.upiId != null &&
+                                    card.upiId!.isNotEmpty)
+                                  FilledButton.icon(
+                                    style: FilledButton.styleFrom(
+                                      backgroundColor: PosTheme.primary,
+                                    ),
+                                    onPressed: () =>
+                                        c.showPayDueDialog(context, card),
+                                    icon: const AppIcon(
+                                      HugeIcons.strokeRoundedQrCode,
+                                      size: 16,
+                                    ),
+                                    label: const Text('Pay Due UPI'),
+                                  ),
+                              ],
                             ),
                           ),
                         ],
                       ),
-                      const SizedBox(height: 4),
-                      Text(
-                        '${card.visitCount} visits • Total Billed ${formatInr(card.totalBilled)} • Paid ${formatInr(card.totalPaid)}',
-                        style: const TextStyle(fontSize: 11.5, color: PosTheme.slate),
-                      ),
-                      const SizedBox(height: 8),
-                      SizedBox(
-                        width: double.infinity,
-                        child: Wrap(
-                          alignment: WrapAlignment.spaceBetween,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          spacing: 8,
-                          runSpacing: 6,
-                          children: [
-                            Text(
-                              card.balanceDue > 0
-                                  ? 'Due: ${formatInr(card.balanceDue)}'
-                                  : 'No Pending Due',
-                              style: TextStyle(
-                                fontWeight: FontWeight.w900,
-                                color: card.balanceDue > 0
-                                    ? PosTheme.danger
-                                    : PosTheme.emerald,
-                              ),
-                            ),
-                            if (card.balanceDue > 0 &&
-                                card.upiId != null &&
-                                card.upiId!.isNotEmpty)
-                              FilledButton.icon(
-                                style: FilledButton.styleFrom(
-                                  backgroundColor: PosTheme.primary,
-                                ),
-                                onPressed: () => _showPayDueDialog(card),
-                                icon: const Icon(Icons.qr_code_rounded, size: 16),
-                                label: const Text('Pay Due UPI'),
-                              ),
-                          ],
-                        ),
-                      ),
-                    ],
+                    ),
                   ),
                 ),
-              ),
-            ),
-        ],
-      ),
+            ],
+          ),
+        );
+      },
     );
   }
 }
@@ -312,7 +360,94 @@ class _WalletTile extends StatelessWidget {
   }
 }
 
-class CustomerProfileScreen extends StatefulWidget {
+class CustomerProfileController extends GetxController {
+  CustomerProfileController({
+    required this.customerApi,
+    required this.session,
+    required this.onSessionUpdated,
+  });
+
+  final CustomerApi customerApi;
+  final CustomerSession session;
+  final ValueChanged<CustomerSession> onSessionUpdated;
+
+  late final TextEditingController nameCtrl;
+  late final TextEditingController emailCtrl;
+  late final TextEditingController cityCtrl;
+  late final TextEditingController addrCtrl;
+  final passCtrl = TextEditingController();
+  String? photoUrl;
+  bool saving = false;
+
+  @override
+  void onInit() {
+    super.onInit();
+    final cust = session.customer;
+    nameCtrl = TextEditingController(text: cust.name);
+    emailCtrl = TextEditingController(text: cust.email ?? '');
+    cityCtrl = TextEditingController(text: cust.city ?? '');
+    addrCtrl = TextEditingController(text: cust.address ?? '');
+    photoUrl = cust.photoUrl;
+  }
+
+  @override
+  void onClose() {
+    nameCtrl.dispose();
+    emailCtrl.dispose();
+    cityCtrl.dispose();
+    addrCtrl.dispose();
+    passCtrl.dispose();
+    super.onClose();
+  }
+
+  Future<void> pickPhoto() async {
+    final picker = ImagePicker();
+    final file = await picker.pickImage(
+      source: ImageSource.gallery,
+      maxWidth: 420,
+      maxHeight: 420,
+      imageQuality: 75,
+    );
+    if (file == null || isClosed) return;
+    final bytes = await file.readAsBytes();
+    if (isClosed) return;
+    final b64 = base64Encode(bytes);
+    photoUrl = 'data:image/jpeg;base64,$b64';
+    update();
+  }
+
+  Future<void> save() async {
+    saving = true;
+    update();
+    try {
+      final updated = await customerApi.updateProfile(
+        session,
+        name: nameCtrl.text.trim(),
+        email: emailCtrl.text.trim(),
+        city: cityCtrl.text.trim(),
+        address: addrCtrl.text.trim(),
+        photoUrl: photoUrl,
+        newPassword:
+            passCtrl.text.trim().isNotEmpty ? passCtrl.text.trim() : null,
+      );
+      if (isClosed) return;
+      passCtrl.clear();
+      onSessionUpdated(updated);
+      AppToast.success('Profile saved cleanly!');
+    } on PosApiException catch (e) {
+      if (!isClosed) {
+        AppToast.error(e.message);
+      }
+    } finally {
+      if (!isClosed) {
+        saving = false;
+        update();
+      }
+    }
+  }
+}
+
+class CustomerProfileScreen extends StatelessWidget {
   const CustomerProfileScreen({
     super.key,
     required this.customerApi,
@@ -327,220 +462,156 @@ class CustomerProfileScreen extends StatefulWidget {
   final VoidCallback onLogout;
 
   @override
-  State<CustomerProfileScreen> createState() => _CustomerProfileScreenState();
-}
-
-class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
-  late TextEditingController _nameCtrl;
-  late TextEditingController _emailCtrl;
-  late TextEditingController _cityCtrl;
-  late TextEditingController _addrCtrl;
-  final _passCtrl = TextEditingController();
-  String? _photoUrl;
-  bool _saving = false;
-
-  @override
-  void initState() {
-    super.initState();
-    final c = widget.session.customer;
-    _nameCtrl = TextEditingController(text: c.name);
-    _emailCtrl = TextEditingController(text: c.email ?? '');
-    _cityCtrl = TextEditingController(text: c.city ?? '');
-    _addrCtrl = TextEditingController(text: c.address ?? '');
-    _photoUrl = c.photoUrl;
-  }
-
-  @override
-  void dispose() {
-    _nameCtrl.dispose();
-    _emailCtrl.dispose();
-    _cityCtrl.dispose();
-    _addrCtrl.dispose();
-    _passCtrl.dispose();
-    super.dispose();
-  }
-
-  Future<void> _pickPhoto() async {
-    final picker = ImagePicker();
-    final file = await picker.pickImage(
-      source: ImageSource.gallery,
-      maxWidth: 420,
-      maxHeight: 420,
-      imageQuality: 75,
-    );
-    if (file == null || !mounted) return;
-    final bytes = await file.readAsBytes();
-    final b64 = base64Encode(bytes);
-    setState(() => _photoUrl = 'data:image/jpeg;base64,$b64');
-  }
-
-  Future<void> _save() async {
-    setState(() => _saving = true);
-    try {
-      final updated = await widget.customerApi.updateProfile(
-        widget.session,
-        name: _nameCtrl.text.trim(),
-        email: _emailCtrl.text.trim(),
-        city: _cityCtrl.text.trim(),
-        address: _addrCtrl.text.trim(),
-        photoUrl: _photoUrl,
-        newPassword: _passCtrl.text.trim().isNotEmpty ? _passCtrl.text.trim() : null,
-      );
-      if (!mounted) return;
-      _passCtrl.clear();
-      widget.onSessionUpdated(updated);
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Profile saved cleanly!'),
-          backgroundColor: PosTheme.emerald,
-        ),
-      );
-    } on PosApiException catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(e.message), backgroundColor: PosTheme.danger),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _saving = false);
-    }
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final c = widget.session.customer;
-    return ListView(
-      padding: const EdgeInsets.all(14),
-      children: [
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Row(
-              children: [
-                GestureDetector(
-                  onTap: _pickPhoto,
-                  child: Stack(
-                    children: [
-                      CustomerAvatar(
-                        name: _nameCtrl.text,
-                        serverUrl: widget.session.serverUrl,
-                        photoUrl: _photoUrl,
-                        radius: 32,
-                      ),
-                      Positioned(
-                        bottom: 0,
-                        right: 0,
-                        child: Container(
-                          padding: const EdgeInsets.all(4),
-                          decoration: const BoxDecoration(
-                            color: PosTheme.ink,
-                            shape: BoxShape.circle,
+    final cust = session.customer;
+    return GetBuilder<CustomerProfileController>(
+      global: false,
+      init: CustomerProfileController(
+        customerApi: customerApi,
+        session: session,
+        onSessionUpdated: onSessionUpdated,
+      ),
+      builder: (c) => ListView(
+        padding: const EdgeInsets.all(14),
+        children: [
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Row(
+                children: [
+                  GestureDetector(
+                    onTap: c.pickPhoto,
+                    child: Stack(
+                      children: [
+                        CustomerAvatar(
+                          name: c.nameCtrl.text,
+                          serverUrl: session.serverUrl,
+                          photoUrl: c.photoUrl,
+                          radius: 32,
+                        ),
+                        Positioned(
+                          bottom: 0,
+                          right: 0,
+                          child: Container(
+                            padding: const EdgeInsets.all(4),
+                            decoration: const BoxDecoration(
+                              color: PosTheme.ink,
+                              shape: BoxShape.circle,
+                            ),
+                            child: const AppIcon(
+                              HugeIcons.strokeRoundedCamera01,
+                              color: Colors.white,
+                              size: 14,
+                            ),
                           ),
-                          child: const Icon(
-                            Icons.camera_alt_rounded,
-                            color: Colors.white,
-                            size: 14,
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          cust.name,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w900,
+                            fontSize: 16,
                           ),
                         ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        c.name,
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w900,
-                          fontSize: 16,
+                        Text(
+                          'Contact No: ${cust.phone}',
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w700,
+                            color: PosTheme.emerald,
+                          ),
                         ),
-                      ),
-                      Text(
-                        'Contact No: ${c.phone}',
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w700,
-                          color: PosTheme.emerald,
+                        TextButton(
+                          onPressed: c.pickPhoto,
+                          style: TextButton.styleFrom(padding: EdgeInsets.zero),
+                          child: const Text('Change Profile Photo'),
                         ),
-                      ),
-                      TextButton(
-                        onPressed: _pickPhoto,
-                        style: TextButton.styleFrom(padding: EdgeInsets.zero),
-                        child: const Text('Change Profile Photo'),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
-        ),
-        const SizedBox(height: 12),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const Text(
-                  'My Contact & Delivery Details',
-                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _nameCtrl,
-                  decoration: const InputDecoration(labelText: 'Full Name *'),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: _emailCtrl,
-                  keyboardType: TextInputType.emailAddress,
-                  decoration: const InputDecoration(labelText: 'Email (Optional)'),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: _cityCtrl,
-                  decoration: const InputDecoration(labelText: 'City'),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: _addrCtrl,
-                  maxLines: 2,
-                  decoration: const InputDecoration(labelText: 'Default Delivery Address'),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: _passCtrl,
-                  obscureText: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Set New Password (optional, min 6 chars)',
+          const SizedBox(height: 12),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text(
+                    'My Contact & Delivery Details',
+                    style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
                   ),
-                ),
-                const SizedBox(height: 14),
-                FilledButton(
-                  style: FilledButton.styleFrom(backgroundColor: PosTheme.primary),
-                  onPressed: _saving ? null : _save,
-                  child: Text(_saving ? 'Saving...' : 'Save Profile Changes'),
-                ),
-              ],
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: c.nameCtrl,
+                    decoration: const InputDecoration(labelText: 'Full Name *'),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: c.emailCtrl,
+                    keyboardType: TextInputType.emailAddress,
+                    decoration: const InputDecoration(
+                      labelText: 'Email (Optional)',
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: c.cityCtrl,
+                    decoration: const InputDecoration(labelText: 'City'),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: c.addrCtrl,
+                    maxLines: 2,
+                    decoration: const InputDecoration(
+                      labelText: 'Default Delivery Address',
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: c.passCtrl,
+                    obscureText: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Set New Password (optional, min 6 chars)',
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  FilledButton(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: PosTheme.primary,
+                    ),
+                    onPressed: c.saving ? null : c.save,
+                    child: Text(
+                      c.saving ? 'Saving...' : 'Save Profile Changes',
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
-        ),
-        const SizedBox(height: 14),
-        const SupportContactCard(),
-        const SizedBox(height: 14),
-        OutlinedButton.icon(
-          style: OutlinedButton.styleFrom(
-            foregroundColor: PosTheme.danger,
-            side: const BorderSide(color: PosTheme.danger),
+          const SizedBox(height: 14),
+          const SupportContactCard(),
+          const SizedBox(height: 14),
+          OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(
+              foregroundColor: PosTheme.danger,
+              side: const BorderSide(color: PosTheme.danger),
+            ),
+            onPressed: onLogout,
+            icon: const AppIcon(HugeIcons.strokeRoundedLogout01),
+            label: const Text('Sign Out from Customer Panel'),
           ),
-          onPressed: widget.onLogout,
-          icon: const Icon(Icons.logout_rounded),
-          label: const Text('Sign Out from Customer Panel'),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }

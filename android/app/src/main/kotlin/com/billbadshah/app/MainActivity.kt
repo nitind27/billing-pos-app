@@ -1,4 +1,4 @@
-package com.billinpos.scanner.billin_pos_scanner
+package com.billbadshah.app
 
 import io.flutter.embedding.android.FlutterActivity
 

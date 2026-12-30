@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 
 import '../models/pos_models.dart';
 import '../theme/pos_theme.dart';
+import 'package:hugeicons/hugeicons.dart';
+import '../widgets/app_icon.dart';
 
 class ProductThumbnail extends StatelessWidget {
   const ProductThumbnail({
@@ -85,8 +87,8 @@ class ProductThumbnail extends StatelessWidget {
         border: Border.all(color: PosTheme.border),
       ),
       alignment: Alignment.center,
-      child: Icon(
-        Icons.inventory_2_outlined,
+      child: AppIcon(
+        HugeIcons.strokeRoundedPackage,
         size: size * 0.46,
         color: PosTheme.muted,
       ),

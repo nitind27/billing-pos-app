@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../config/brand_config.dart';
+import 'package:hugeicons/hugeicons.dart';
+import '../widgets/app_icon.dart';
 
 class BillBadshahLogo extends StatelessWidget {
   const BillBadshahLogo({
@@ -34,8 +36,8 @@ class BillBadshahLogo extends StatelessWidget {
           width: size,
           height: size,
           fit: BoxFit.cover,
-          errorBuilder: (_, _, _) => const Icon(
-            Icons.receipt_long_rounded,
+          errorBuilder: (_, _, _) => const AppIcon(
+            HugeIcons.strokeRoundedReceiptDollar,
             color: Color(0xFF10B981),
           ),
         ),

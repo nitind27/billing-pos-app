@@ -1,14 +1,18 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:get/get.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/pos_models.dart';
 import '../services/receipt_printer.dart';
 import '../theme/pos_theme.dart';
+import '../utils/app_toast.dart';
+import 'package:hugeicons/hugeicons.dart';
+import '../widgets/app_icon.dart';
 
-class ReceiptSheet extends StatefulWidget {
+class ReceiptSheet extends StatelessWidget {
   const ReceiptSheet({
     super.key,
     required this.invoice,
@@ -35,159 +39,85 @@ class ReceiptSheet extends StatefulWidget {
   }
 
   @override
-  State<ReceiptSheet> createState() => _ReceiptSheetState();
-}
-
-class _ReceiptSheetState extends State<ReceiptSheet> {
-  final _phoneController = TextEditingController();
-  bool _printing = false;
-  bool _is58mm = true;
-
-  @override
-  void initState() {
-    super.initState();
-    _phoneController.text = widget.invoice.customerPhone ?? '';
-    _loadPrinterPref();
-  }
-
-  Future<void> _loadPrinterPref() async {
-    final prefs = await SharedPreferences.getInstance();
-    final saved = prefs.getBool('pos_roll_58mm');
-    if (mounted && saved != null) {
-      setState(() => _is58mm = saved);
-    }
-  }
-
-  Future<void> _togglePaperSize(bool roll58) async {
-    setState(() => _is58mm = roll58);
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool('pos_roll_58mm', roll58);
-  }
-
-  @override
-  void dispose() {
-    _phoneController.dispose();
-    super.dispose();
-  }
-
-  Future<void> _printBill() async {
-    setState(() => _printing = true);
-    try {
-      await ReceiptPrinter.printThermalPdf(
-        widget.invoice,
-        widget.fallbackStore,
-        is58mm: _is58mm,
-      );
-    } catch (_) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Could not open Android print dialog.')),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _printing = false);
-    }
-  }
-
-  Future<void> _sharePdf() async {
-    setState(() => _printing = true);
-    try {
-      await ReceiptPrinter.shareThermalPdf(
-        widget.invoice,
-        widget.fallbackStore,
-        is58mm: _is58mm,
-      );
-    } finally {
-      if (mounted) setState(() => _printing = false);
-    }
-  }
-
-  Future<void> _shareWhatsApp() async {
-    final ok = await ReceiptPrinter.shareOnWhatsApp(
-      widget.invoice,
-      widget.fallbackStore,
-      overridePhone: _phoneController.text.trim(),
-    );
-    if (!ok && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('WhatsApp app not available to launch.')),
-      );
-    }
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final inv = widget.invoice;
-    final store = inv.store ?? widget.fallbackStore;
-    final storeName = store?.name ?? 'BillBadshah Store';
-    final resolvedLogoUrl = ReceiptPrinter.resolveLogoUrl(store?.logoUrl);
-    final isGrocery = ReceiptPrinter.isGroceryStore(store);
-    final savings = ReceiptPrinter.computeInvoiceSavings(inv);
-    final upiId = (store?.upiId ?? '').trim();
-    final upiUri = upiId.isNotEmpty
-        ? buildUpiLink(
-            upiId: upiId,
-            upiName: store?.upiName ?? storeName,
-            amount: inv.grandTotal,
-            invoiceNo: inv.invoiceNo,
-          )
-        : '';
+    return GetBuilder<_ReceiptSheetController>(
+      global: false,
+      init: _ReceiptSheetController(
+        invoice: invoice,
+        fallbackStore: fallbackStore,
+      ),
+      builder: (c) {
+        final inv = c.invoice;
+        final store = inv.store ?? c.fallbackStore;
+        final storeName = store?.name ?? 'BillBadshah Store';
+        final resolvedLogoUrl = ReceiptPrinter.resolveLogoUrl(store?.logoUrl);
+        final isGrocery = ReceiptPrinter.isGroceryStore(store);
+        final savings = ReceiptPrinter.computeInvoiceSavings(inv);
+        final upiId = (store?.upiId ?? '').trim();
+        final upiUri = upiId.isNotEmpty
+            ? buildUpiLink(
+                upiId: upiId,
+                upiName: store?.upiName ?? storeName,
+                amount: inv.grandTotal,
+                invoiceNo: inv.invoiceNo,
+              )
+            : '';
 
-    return DraggableScrollableSheet(
-      initialChildSize: 0.9,
-      maxChildSize: 0.96,
-      minChildSize: 0.55,
-      builder: (_, scrollCtrl) {
-        return Container(
-          decoration: const BoxDecoration(
-            color: PosTheme.bg,
-            borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-          ),
-          child: Column(
-            children: [
-              // Header bar
-              Container(
-                padding: const EdgeInsets.fromLTRB(18, 14, 12, 14),
-                decoration: const BoxDecoration(
-                  color: PosTheme.ink,
-                  borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-                ),
-                child: Row(
-                  children: [
-                    const Icon(
-                      Icons.receipt_long_rounded,
-                      color: Color(0xFF34D399),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Bill #${inv.invoiceNo}',
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 16,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                          Text(
-                            '${_is58mm ? "58mm" : "80mm"} Thermal Receipt • ${inv.paymentMode}',
-                            style: const TextStyle(
-                              color: Colors.white60,
-                              fontSize: 11,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    IconButton(
-                      onPressed: () => Navigator.of(context).pop(),
-                      icon: const Icon(Icons.close, color: Colors.white70),
-                    ),
-                  ],
-                ),
+        return DraggableScrollableSheet(
+          initialChildSize: 0.9,
+          maxChildSize: 0.96,
+          minChildSize: 0.55,
+          builder: (_, scrollCtrl) {
+            return Container(
+              decoration: const BoxDecoration(
+                color: PosTheme.bg,
+                borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
               ),
+              child: Column(
+                children: [
+                  // Header bar
+                  Container(
+                    padding: const EdgeInsets.fromLTRB(18, 14, 12, 14),
+                    decoration: const BoxDecoration(
+                      color: PosTheme.ink,
+                      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+                    ),
+                    child: Row(
+                      children: [
+                        const AppIcon(
+                          HugeIcons.strokeRoundedReceiptDollar,
+                          color: Color(0xFF34D399),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Bill #${inv.invoiceNo}',
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                              Text(
+                                '${c.is58mm ? "58mm" : "80mm"} Thermal Receipt • ${inv.paymentMode}',
+                                style: const TextStyle(
+                                  color: Colors.white60,
+                                  fontSize: 11,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        IconButton(
+                          onPressed: () => Navigator.of(context).pop(),
+                          icon: const AppIcon(HugeIcons.strokeRoundedCancel01, color: Colors.white70),
+                        ),
+                      ],
+                    ),
+                  ),
 
               // Thermal 80mm Preview Card
               Expanded(
@@ -753,12 +683,12 @@ class _ReceiptSheetState extends State<ReceiptSheet> {
                     ),
                     const SizedBox(height: 16),
                     TextField(
-                      controller: _phoneController,
+                      controller: c.phoneController,
                       keyboardType: TextInputType.phone,
                       decoration: InputDecoration(
                         labelText: 'Customer WhatsApp Mobile',
                         hintText: '10-digit mobile number',
-                        prefixIcon: const Icon(Icons.phone_outlined),
+                        prefixIcon: const AppIcon(HugeIcons.strokeRoundedCall, size: 18),
                         filled: true,
                         fillColor: Colors.white,
                         border: OutlineInputBorder(
@@ -792,8 +722,8 @@ class _ReceiptSheetState extends State<ReceiptSheet> {
                                 borderRadius: BorderRadius.circular(12),
                               ),
                             ),
-                            onPressed: _printing ? null : _printBill,
-                            icon: const Icon(Icons.print_rounded, size: 18),
+                            onPressed: c.printing ? null : c.printBill,
+                            icon: const AppIcon(HugeIcons.strokeRoundedPrinter, size: 18),
                             label: const Text(
                               'Print Bill / PDF',
                               style: TextStyle(fontWeight: FontWeight.bold),
@@ -811,8 +741,8 @@ class _ReceiptSheetState extends State<ReceiptSheet> {
                                 borderRadius: BorderRadius.circular(12),
                               ),
                             ),
-                            onPressed: _shareWhatsApp,
-                            icon: const Icon(Icons.chat_rounded, size: 18),
+                            onPressed: c.shareWhatsApp,
+                            icon: const AppIcon(HugeIcons.strokeRoundedMessage01, size: 18),
                             label: const Text(
                               'WhatsApp',
                               style: TextStyle(fontWeight: FontWeight.bold),
@@ -835,15 +765,15 @@ class _ReceiptSheetState extends State<ReceiptSheet> {
                               label: Text('80mm', style: TextStyle(fontSize: 11)),
                             ),
                           ],
-                          selected: {_is58mm},
-                          onSelectionChanged: (s) => _togglePaperSize(s.first),
+                          selected: {c.is58mm},
+                          onSelectionChanged: (s) => c.togglePaperSize(s.first),
                         ),
                         const SizedBox(width: 8),
                         Expanded(
                           child: OutlinedButton.icon(
-                            onPressed: _printing ? null : _sharePdf,
-                            icon: const Icon(Icons.picture_as_pdf_outlined, size: 18),
-                            label: Text('Share ${_is58mm ? "58mm" : "80mm"} PDF'),
+                            onPressed: c.printing ? null : c.sharePdf,
+                            icon: const AppIcon(HugeIcons.strokeRoundedPdf01, size: 18),
+                            label: Text('Share ${c.is58mm ? "58mm" : "80mm"} PDF'),
                           ),
                         ),
                       ],
@@ -856,6 +786,100 @@ class _ReceiptSheetState extends State<ReceiptSheet> {
         );
       },
     );
+      },
+    );
+  }
+}
+
+class _ReceiptSheetController extends GetxController {
+  _ReceiptSheetController({
+    required this.invoice,
+    this.fallbackStore,
+  });
+
+  final PosInvoice invoice;
+  final StoreProfile? fallbackStore;
+
+  final phoneController = TextEditingController();
+  bool printing = false;
+  bool is58mm = true;
+
+  @override
+  void onInit() {
+    super.onInit();
+    phoneController.text = invoice.customerPhone ?? '';
+    _loadPrinterPref();
+  }
+
+  Future<void> _loadPrinterPref() async {
+    final prefs = await SharedPreferences.getInstance();
+    final saved = prefs.getBool('pos_roll_58mm');
+    if (!isClosed && saved != null) {
+      is58mm = saved;
+      update();
+    }
+  }
+
+  Future<void> togglePaperSize(bool roll58) async {
+    is58mm = roll58;
+    update();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('pos_roll_58mm', roll58);
+  }
+
+  @override
+  void onClose() {
+    phoneController.dispose();
+    super.onClose();
+  }
+
+  Future<void> printBill() async {
+    printing = true;
+    update();
+    try {
+      await ReceiptPrinter.printThermalPdf(
+        invoice,
+        fallbackStore,
+        is58mm: is58mm,
+      );
+    } catch (_) {
+      if (!isClosed) {
+        AppToast.show('Could not open Android print dialog.');
+      }
+    } finally {
+      if (!isClosed) {
+        printing = false;
+        update();
+      }
+    }
+  }
+
+  Future<void> sharePdf() async {
+    printing = true;
+    update();
+    try {
+      await ReceiptPrinter.shareThermalPdf(
+        invoice,
+        fallbackStore,
+        is58mm: is58mm,
+      );
+    } finally {
+      if (!isClosed) {
+        printing = false;
+        update();
+      }
+    }
+  }
+
+  Future<void> shareWhatsApp() async {
+    final ok = await ReceiptPrinter.shareOnWhatsApp(
+      invoice,
+      fallbackStore,
+      overridePhone: phoneController.text.trim(),
+    );
+    if (!ok && !isClosed) {
+      AppToast.show('WhatsApp app not available to launch.');
+    }
   }
 }
 

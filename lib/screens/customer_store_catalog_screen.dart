@@ -1,113 +1,120 @@
 import 'package:flutter/material.dart';
+import 'package:get/get.dart';
+import 'package:hugeicons/hugeicons.dart';
 
 import '../models/customer_models.dart';
 import '../models/pos_models.dart';
 import '../services/customer_api.dart';
 import '../services/pos_api.dart';
 import '../theme/pos_theme.dart';
+import '../utils/app_toast.dart';
+import '../widgets/app_icon.dart';
 import '../widgets/pos_form_sheet.dart';
 import '../widgets/product_thumbnail.dart';
 
-class CustomerStoreCatalogScreen extends StatefulWidget {
-  const CustomerStoreCatalogScreen({
-    super.key,
+class CustomerStoreCatalogController extends GetxController {
+  CustomerStoreCatalogController({
     required this.customerApi,
     required this.session,
     required this.storeCard,
     required this.onOrderPlaced,
-  });
+  }) : store = storeCard;
 
   final CustomerApi customerApi;
   final CustomerSession session;
   final PublicStoreCard storeCard;
   final VoidCallback onOrderPlaced;
 
-  @override
-  State<CustomerStoreCatalogScreen> createState() =>
-      _CustomerStoreCatalogScreenState();
-}
+  PublicStoreCard store;
+  List<PosProduct> products = [];
+  List<String> categories = [];
+  List<String> tables = [];
+  String selectedCat = 'ALL';
+  String search = '';
+  bool loading = true;
+  bool submitting = false;
+  String? error;
 
-class _CustomerStoreCatalogScreenState
-    extends State<CustomerStoreCatalogScreen> {
-  late PublicStoreCard _store;
-  List<PosProduct> _products = [];
-  List<String> _categories = [];
-  List<String> _tables = [];
-  String _selectedCat = 'ALL';
-  String _search = '';
-  bool _loading = true;
-  bool _submitting = false;
-  String? _error;
-
-  final Map<String, ({PosProduct product, double qty})> _cart = {};
+  final Map<String, ({PosProduct product, double qty})> cart = {};
 
   @override
-  void initState() {
-    super.initState();
-    _store = widget.storeCard;
-    _load();
+  void onInit() {
+    super.onInit();
+    load();
   }
 
-  Future<void> _load() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
+  double get cartTotal => cart.values
+      .fold(0, (sum, line) => sum + line.product.sellingPrice * line.qty);
+
+  int get cartItemCount => cart.length;
+
+  void setCategory(String cat) {
+    selectedCat = cat;
+    update();
+    load();
+  }
+
+  void setSearch(String value) {
+    search = value;
+    load();
+  }
+
+  Future<void> load() async {
+    loading = true;
+    error = null;
+    update();
     try {
-      final res = await widget.customerApi.fetchStoreCatalog(
-        widget.session,
-        _store.id,
-        q: _search,
-        category: _selectedCat,
+      final res = await customerApi.fetchStoreCatalog(
+        session,
+        store.id,
+        q: search,
+        category: selectedCat,
       );
-      if (!mounted) return;
-      setState(() {
-        _store = res.store;
-        _products = res.products;
-        _categories = res.categories;
-        _tables = res.tables;
-      });
+      if (isClosed) return;
+      store = res.store;
+      products = res.products;
+      categories = res.categories;
+      tables = res.tables;
     } on PosApiException catch (e) {
-      if (mounted) setState(() => _error = e.message);
+      if (!isClosed) error = e.message;
     } catch (_) {
-      if (mounted) setState(() => _error = 'Failed to load store menu.');
+      if (!isClosed) error = 'Failed to load store menu.';
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (!isClosed) {
+        loading = false;
+        update();
+      }
     }
   }
 
-  double get _cartTotal => _cart.values
-      .fold(0, (sum, line) => sum + line.product.sellingPrice * line.qty);
-
-  int get _cartItemCount => _cart.length;
-
-  void _updateQty(PosProduct p, double delta) {
-    setState(() {
-      final current = _cart[p.id];
-      final step = p.allowDecimalQty ? 0.5 : 1.0;
-      final nextQty =
-          (current?.qty ?? 0) + (delta > 0 ? step : -step);
-      if (nextQty <= 0.001) {
-        _cart.remove(p.id);
-      } else {
-        _cart[p.id] = (product: p, qty: double.parse(nextQty.toStringAsFixed(2)));
-      }
-    });
+  void updateQty(PosProduct p, double delta) {
+    final current = cart[p.id];
+    final step = p.allowDecimalQty ? 0.5 : 1.0;
+    final nextQty = (current?.qty ?? 0) + (delta > 0 ? step : -step);
+    if (nextQty <= 0.001) {
+      cart.remove(p.id);
+    } else {
+      cart[p.id] = (
+        product: p,
+        qty: double.parse(nextQty.toStringAsFixed(2)),
+      );
+    }
+    update();
   }
 
-  Future<void> _openCheckoutSheet() async {
-    if (_cart.isEmpty) return;
-    String orderType = _store.features.enableTablesKot ? 'DINE_IN' : 'DELIVERY';
-    String? selectedTable = _tables.isNotEmpty ? _tables.first : null;
+  Future<void> openCheckoutSheet(BuildContext context) async {
+    if (cart.isEmpty) return;
+    final orderType = (store.features.enableTablesKot ? 'DINE_IN' : 'DELIVERY').obs;
+    final selectedTable = RxnString(tables.isNotEmpty ? tables.first : null);
     final addrCtrl = TextEditingController(
-      text: widget.session.customer.address ?? '',
+      text: session.customer.address ?? '',
     );
     final notesCtrl = TextEditingController();
 
     final confirmed = await PosFormSheet.show<bool>(
       context,
-      title: 'Confirm Order • ${_store.name}',
-      bodyBuilder: (ctx, setSheetState) {
+      title: 'Confirm Order • ${store.name}',
+      bodyBuilder: (ctx, _) => Obx(() {
         return Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -115,7 +122,7 @@ class _CustomerStoreCatalogScreenState
             Wrap(
               spacing: 6,
               children: [
-                if (_store.features.enableTablesKot)
+                if (store.features.enableTablesKot)
                   ('DINE_IN', 'Table / On-Site'),
                 ('TAKEAWAY', 'Self Pickup'),
                 ('DELIVERY', 'Home Delivery'),
@@ -123,25 +130,25 @@ class _CustomerStoreCatalogScreenState
               ].map((entry) {
                 return ChoiceChip(
                   label: Text(entry.$2, style: const TextStyle(fontSize: 11.5)),
-                  selected: orderType == entry.$1,
-                  onSelected: (_) => setSheetState(() => orderType = entry.$1),
+                  selected: orderType.value == entry.$1,
+                  onSelected: (_) => orderType.value = entry.$1,
                 );
               }).toList(),
             ),
-            if (orderType == 'DINE_IN' && _tables.isNotEmpty) ...[
+            if (orderType.value == 'DINE_IN' && tables.isNotEmpty) ...[
               const SizedBox(height: 10),
               DropdownButtonFormField<String>(
-                initialValue: selectedTable,
+                initialValue: selectedTable.value,
                 decoration: const InputDecoration(
                   labelText: 'Select Table / Room / Station',
                 ),
-                items: _tables
+                items: tables
                     .map((t) => DropdownMenuItem(value: t, child: Text(t)))
                     .toList(),
-                onChanged: (v) => setSheetState(() => selectedTable = v),
+                onChanged: (v) => selectedTable.value = v,
               ),
             ],
-            if (orderType == 'DELIVERY') ...[
+            if (orderType.value == 'DELIVERY') ...[
               const SizedBox(height: 10),
               TextField(
                 controller: addrCtrl,
@@ -170,11 +177,11 @@ class _CustomerStoreCatalogScreenState
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Text(
-                    '$_cartItemCount item(s)',
+                    '$cartItemCount item(s)',
                     style: const TextStyle(fontWeight: FontWeight.w700),
                   ),
                   Text(
-                    'Est. Total ${formatInr(_cartTotal)}',
+                    'Est. Total ${formatInr(cartTotal)}',
                     style: const TextStyle(
                       fontWeight: FontWeight.w900,
                       fontSize: 15,
@@ -192,286 +199,325 @@ class _CustomerStoreCatalogScreenState
             ),
           ],
         );
-      },
+      }),
     );
 
-    if (confirmed != true) return;
-    setState(() => _submitting = true);
+    if (confirmed != true) {
+      addrCtrl.dispose();
+      notesCtrl.dispose();
+      return;
+    }
+
+    submitting = true;
+    update();
     try {
-      final order = await widget.customerApi.placeOrder(
-        widget.session,
-        storeId: _store.id,
-        orderType: orderType,
+      final order = await customerApi.placeOrder(
+        session,
+        storeId: store.id,
+        orderType: orderType.value,
         deliveryAddress: addrCtrl.text,
         notes: notesCtrl.text,
-        tableName: orderType == 'DINE_IN' ? selectedTable : null,
-        items: _cart.values
+        tableName: orderType.value == 'DINE_IN' ? selectedTable.value : null,
+        items: cart.values
             .map((line) => {'productId': line.product.id, 'qty': line.qty})
             .toList(),
       );
-      if (!mounted) return;
-      setState(() => _cart.clear());
-      widget.onOrderPlaced();
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Order ${order.kotNo} sent to ${_store.name}!'),
-          backgroundColor: PosTheme.emerald,
-        ),
-      );
-      Navigator.pop(context);
+      if (isClosed) return;
+      cart.clear();
+      update();
+      onOrderPlaced();
+      AppToast.success('Order ${order.kotNo} sent to ${store.name}!');
+      if (context.mounted) {
+        Navigator.pop(context);
+      }
     } on PosApiException catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(e.message), backgroundColor: PosTheme.danger),
-        );
+      if (!isClosed) {
+        AppToast.error(e.message);
       }
     } finally {
-      if (mounted) setState(() => _submitting = false);
+      addrCtrl.dispose();
+      notesCtrl.dispose();
+      if (!isClosed) {
+        submitting = false;
+        update();
+      }
     }
   }
+}
+
+class CustomerStoreCatalogScreen extends StatelessWidget {
+  const CustomerStoreCatalogScreen({
+    super.key,
+    required this.customerApi,
+    required this.session,
+    required this.storeCard,
+    required this.onOrderPlaced,
+  });
+
+  final CustomerApi customerApi;
+  final CustomerSession session;
+  final PublicStoreCard storeCard;
+  final VoidCallback onOrderPlaced;
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: PosTheme.bg,
-      appBar: AppBar(
-        backgroundColor: PosTheme.ink,
-        foregroundColor: Colors.white,
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              _store.name,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800),
-            ),
-            Text(
-              '${_store.categoryLabel} • ${_store.phone}',
-              style: const TextStyle(fontSize: 11, color: Colors.white70),
-            ),
-          ],
-        ),
+    return GetBuilder<CustomerStoreCatalogController>(
+      global: false,
+      init: CustomerStoreCatalogController(
+        customerApi: customerApi,
+        session: session,
+        storeCard: storeCard,
+        onOrderPlaced: onOrderPlaced,
       ),
-      bottomNavigationBar: _cart.isEmpty
-          ? null
-          : SafeArea(
-              child: Container(
-                padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
-                decoration: const BoxDecoration(
-                  color: Colors.white,
-                  border: Border(top: BorderSide(color: PosTheme.border)),
+      builder: (c) => Scaffold(
+        backgroundColor: PosTheme.bg,
+        appBar: AppBar(
+          backgroundColor: PosTheme.ink,
+          foregroundColor: Colors.white,
+          title: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                c.store.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 15.5,
+                  fontWeight: FontWeight.w800,
                 ),
-                child: Row(
+              ),
+              Text(
+                '${c.store.categoryLabel} • ${c.store.phone}',
+                style: const TextStyle(fontSize: 11, color: Colors.white70),
+              ),
+            ],
+          ),
+        ),
+        bottomNavigationBar: c.cart.isEmpty
+            ? null
+            : SafeArea(
+                child: Container(
+                  padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+                  decoration: const BoxDecoration(
+                    color: Colors.white,
+                    border: Border(top: BorderSide(color: PosTheme.border)),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '${c.cartItemCount} item(s) in order',
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                color: PosTheme.slate,
+                              ),
+                            ),
+                            Text(
+                              formatInr(c.cartTotal),
+                              style: const TextStyle(
+                                fontSize: 17,
+                                fontWeight: FontWeight.w900,
+                                color: PosTheme.ink,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: PosTheme.primary,
+                        ),
+                        onPressed: c.submitting
+                            ? null
+                            : () => c.openCheckoutSheet(context),
+                        icon: const AppIcon(
+                          HugeIcons.strokeRoundedShoppingBag01,
+                          size: 18,
+                        ),
+                        label: Text(
+                          c.submitting ? 'Sending...' : 'Place Order',
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+        body: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
+              child: TextField(
+                decoration: const InputDecoration(
+                  hintText: 'Search menu items, products or services...',
+                  prefixIcon: AppIcon(HugeIcons.strokeRoundedSearch01, size: 18),
+                ),
+                onChanged: c.setSearch,
+              ),
+            ),
+            if (c.categories.isNotEmpty)
+              SizedBox(
+                height: 42,
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
                   children: [
-                    Expanded(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            '$_cartItemCount item(s) in order',
-                            style: const TextStyle(
-                              fontSize: 11.5,
-                              color: PosTheme.slate,
-                            ),
-                          ),
-                          Text(
-                            formatInr(_cartTotal),
-                            style: const TextStyle(
-                              fontSize: 17,
-                              fontWeight: FontWeight.w900,
-                              color: PosTheme.ink,
-                            ),
-                          ),
-                        ],
+                    Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: ChoiceChip(
+                        label: const Text(
+                          'All',
+                          style: TextStyle(fontSize: 11.5),
+                        ),
+                        selected: c.selectedCat == 'ALL',
+                        onSelected: (_) => c.setCategory('ALL'),
                       ),
                     ),
-                    FilledButton.icon(
-                      style: FilledButton.styleFrom(
-                        backgroundColor: PosTheme.primary,
+                    ...c.categories.map(
+                      (cat) => Padding(
+                        padding: const EdgeInsets.only(right: 6),
+                        child: ChoiceChip(
+                          label: Text(
+                            cat,
+                            style: const TextStyle(fontSize: 11.5),
+                          ),
+                          selected: c.selectedCat == cat,
+                          onSelected: (_) => c.setCategory(cat),
+                        ),
                       ),
-                      onPressed: _submitting ? null : _openCheckoutSheet,
-                      icon: const Icon(Icons.shopping_bag_rounded, size: 18),
-                      label: Text(_submitting ? 'Sending...' : 'Place Order'),
                     ),
                   ],
                 ),
               ),
-            ),
-      body: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
-            child: TextField(
-              decoration: const InputDecoration(
-                hintText: 'Search menu items, products or services...',
-                prefixIcon: Icon(Icons.search_rounded),
-              ),
-              onChanged: (v) {
-                _search = v;
-                _load();
-              },
-            ),
-          ),
-          if (_categories.isNotEmpty)
-            SizedBox(
-              height: 42,
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 14),
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.only(right: 6),
-                    child: ChoiceChip(
-                      label: const Text('All', style: TextStyle(fontSize: 11.5)),
-                      selected: _selectedCat == 'ALL',
-                      onSelected: (_) {
-                        setState(() => _selectedCat = 'ALL');
-                        _load();
-                      },
-                    ),
-                  ),
-                  ..._categories.map(
-                    (cat) => Padding(
-                      padding: const EdgeInsets.only(right: 6),
-                      child: ChoiceChip(
-                        label: Text(cat, style: const TextStyle(fontSize: 11.5)),
-                        selected: _selectedCat == cat,
-                        onSelected: (_) {
-                          setState(() => _selectedCat = cat);
-                          _load();
-                        },
+            const SizedBox(height: 6),
+            Expanded(
+              child: c.loading
+                  ? const Center(child: CircularProgressIndicator())
+                  : c.error != null
+                  ? Center(child: Text(c.error!))
+                  : c.products.isEmpty
+                  ? const Center(
+                      child: Text(
+                        'No items listed in this store yet.',
+                        style: TextStyle(color: PosTheme.muted),
                       ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          const SizedBox(height: 6),
-          Expanded(
-            child: _loading
-                ? const Center(child: CircularProgressIndicator())
-                : _error != null
-                ? Center(child: Text(_error!))
-                : _products.isEmpty
-                ? const Center(
-                    child: Text(
-                      'No items listed in this store yet.',
-                      style: TextStyle(color: PosTheme.muted),
-                    ),
-                  )
-                : ListView.builder(
-                    padding: const EdgeInsets.all(14),
-                    itemCount: _products.length,
-                    itemBuilder: (_, idx) {
-                      final p = _products[idx];
-                      final qtyInCart = _cart[p.id]?.qty ?? 0;
-                      return Card(
-                        margin: const EdgeInsets.only(bottom: 10),
-                        child: Padding(
-                          padding: const EdgeInsets.all(10),
-                          child: Row(
-                            children: [
-                              ProductThumbnail(
-                                serverUrl: widget.session.serverUrl,
-                                imageUrl: p.imageUrl,
-                                size: 54,
-                              ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      p.name,
-                                      maxLines: 2,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.w800,
-                                        fontSize: 13.5,
-                                      ),
-                                    ),
-                                    Text(
-                                      '${p.category}${_store.features.hasSizeColor && p.size != null && p.size!.isNotEmpty ? " • ${p.size}" : (p.packSize != null && p.packSize!.isNotEmpty ? " • ${p.packSize}" : "")}',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        fontSize: 11,
-                                        color: PosTheme.muted,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 3),
-                                    Wrap(
-                                      spacing: 6,
-                                      runSpacing: 2,
-                                      crossAxisAlignment:
-                                          WrapCrossAlignment.center,
-                                      children: [
-                                        Text(
-                                          '${formatInr(p.sellingPrice)} / ${p.unit}',
-                                          style: const TextStyle(
-                                            fontWeight: FontWeight.w900,
-                                            color: PosTheme.emerald,
-                                            fontSize: 13,
-                                          ),
+                    )
+                  : ListView.builder(
+                      padding: const EdgeInsets.all(14),
+                      itemCount: c.products.length,
+                      itemBuilder: (_, idx) {
+                        final p = c.products[idx];
+                        final qtyInCart = c.cart[p.id]?.qty ?? 0;
+                        return Card(
+                          margin: const EdgeInsets.only(bottom: 10),
+                          child: Padding(
+                            padding: const EdgeInsets.all(10),
+                            child: Row(
+                              children: [
+                                ProductThumbnail(
+                                  serverUrl: session.serverUrl,
+                                  imageUrl: p.imageUrl,
+                                  size: 54,
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        p.name,
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w800,
+                                          fontSize: 13.5,
                                         ),
-                                        if (p.mrp > p.sellingPrice)
+                                      ),
+                                      Text(
+                                        '${p.category}${c.store.features.hasSizeColor && p.size != null && p.size!.isNotEmpty ? " • ${p.size}" : (p.packSize != null && p.packSize!.isNotEmpty ? " • ${p.packSize}" : "")}',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontSize: 11,
+                                          color: PosTheme.muted,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 3),
+                                      Wrap(
+                                        spacing: 6,
+                                        runSpacing: 2,
+                                        crossAxisAlignment:
+                                            WrapCrossAlignment.center,
+                                        children: [
                                           Text(
-                                            formatInr(p.mrp),
+                                            '${formatInr(p.sellingPrice)} / ${p.unit}',
                                             style: const TextStyle(
-                                              fontSize: 11,
-                                              color: PosTheme.muted,
-                                              decoration:
-                                                  TextDecoration.lineThrough,
+                                              fontWeight: FontWeight.w900,
+                                              color: PosTheme.emerald,
+                                              fontSize: 13,
                                             ),
                                           ),
-                                      ],
-                                    ),
-                                  ],
+                                          if (p.mrp > p.sellingPrice)
+                                            Text(
+                                              formatInr(p.mrp),
+                                              style: const TextStyle(
+                                                fontSize: 11,
+                                                color: PosTheme.muted,
+                                                decoration:
+                                                    TextDecoration.lineThrough,
+                                              ),
+                                            ),
+                                        ],
+                                      ),
+                                    ],
+                                  ),
                                 ),
-                              ),
-                              if (qtyInCart <= 0)
-                                OutlinedButton(
-                                  onPressed: () => _updateQty(p, 1),
-                                  child: const Text('ADD'),
-                                )
-                              else
-                                Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    IconButton(
-                                      icon: const Icon(
-                                        Icons.remove_circle_outline,
-                                        color: PosTheme.primary,
+                                if (qtyInCart <= 0)
+                                  OutlinedButton(
+                                    onPressed: () => c.updateQty(p, 1),
+                                    child: const Text('ADD'),
+                                  )
+                                else
+                                  Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      IconButton(
+                                        icon: const AppIcon(
+                                          HugeIcons.strokeRoundedRemoveCircle,
+                                          color: PosTheme.primary,
+                                        ),
+                                        onPressed: () => c.updateQty(p, -1),
                                       ),
-                                      onPressed: () => _updateQty(p, -1),
-                                    ),
-                                    Text(
-                                      p.allowDecimalQty
-                                          ? qtyInCart.toStringAsFixed(1)
-                                          : '${qtyInCart.toInt()}',
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.w900,
+                                      Text(
+                                        p.allowDecimalQty
+                                            ? qtyInCart.toStringAsFixed(1)
+                                            : '${qtyInCart.toInt()}',
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w900,
+                                        ),
                                       ),
-                                    ),
-                                    IconButton(
-                                      icon: const Icon(
-                                        Icons.add_circle_outline,
-                                        color: PosTheme.primary,
+                                      IconButton(
+                                        icon: const AppIcon(
+                                          HugeIcons.strokeRoundedAddCircle,
+                                          color: PosTheme.primary,
+                                        ),
+                                        onPressed: () => c.updateQty(p, 1),
                                       ),
-                                      onPressed: () => _updateQty(p, 1),
-                                    ),
-                                  ],
-                                ),
-                            ],
+                                    ],
+                                  ),
+                              ],
+                            ),
                           ),
-                        ),
-                      );
-                    },
-                  ),
-          ),
-        ],
+                        );
+                      },
+                    ),
+            ),
+          ],
+        ),
       ),
     );
   }

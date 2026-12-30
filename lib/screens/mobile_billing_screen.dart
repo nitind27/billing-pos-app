@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:get/get.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 
@@ -14,10 +15,12 @@ import '../widgets/pos_form_sheet.dart';
 import '../widgets/product_thumbnail.dart';
 import 'receipt_sheet.dart';
 import 'return_exchange_screen.dart';
+import '../utils/app_toast.dart';
+import 'package:hugeicons/hugeicons.dart';
+import '../widgets/app_icon.dart';
 
-class MobileBillingScreen extends StatefulWidget {
-  const MobileBillingScreen({
-    super.key,
+class MobileBillingScreenController extends GetxController {
+  MobileBillingScreenController({
     required this.posApi,
     required this.session,
     required this.onOpenPcScanner,
@@ -29,135 +32,142 @@ class MobileBillingScreen extends StatefulWidget {
   final VoidCallback onOpenPcScanner;
   final ValueNotifier<int>? voiceTrigger;
 
-  @override
-  State<MobileBillingScreen> createState() => _MobileBillingScreenState();
-}
-
-class _MobileBillingScreenState extends State<MobileBillingScreen> {
-  final _searchController = TextEditingController();
+  BuildContext? hostContext;
+  final searchController = TextEditingController();
   Timer? _debounce;
 
-  List<PosProduct> _products = [];
-  List<String> _categories = ['ALL'];
-  String _selectedCategory = 'ALL';
-  bool _loading = true;
-  bool _listView = false;
-  String? _error;
+  List<PosProduct> products = [];
+  List<String> categories = ['ALL'];
+  String selectedCategory = 'ALL';
+  bool loading = true;
+  bool listView = false;
+  String? error;
 
-  final SpeechToText _speech = SpeechToText();
-  bool _speechReady = false;
-  String? _cartNotice;
+  final SpeechToText speech = SpeechToText();
+  bool speechReady = false;
+  String? cartNotice;
   Timer? _noticeTimer;
-  String? _voiceCustomerName;
-  String? _voiceCustomerPhone;
-  String? _voicePaymentMode;
-  String? _voiceDiscountType;
-  double? _voiceDiscountValue;
+  String? voiceCustomerName;
+  String? voiceCustomerPhone;
+  String? voicePaymentMode;
+  String? voiceDiscountType;
+  double? voiceDiscountValue;
 
-  final List<CartLine> _cart = [];
-  final List<HeldBill> _heldBills = [];
+  final List<CartLine> cart = [];
+  final List<HeldBill> heldBills = [];
 
   @override
-  void initState() {
-    super.initState();
-    widget.posApi.offlineSync.addListener(_syncProductsFromCache);
-    widget.voiceTrigger?.addListener(_onVoiceTriggered);
+  void onInit() {
+    super.onInit();
+    posApi.offlineSync.addListener(_syncProductsFromCache);
+    voiceTrigger?.addListener(_onVoiceTriggered);
     _syncProductsFromCache();
     _initSpeechWarmup();
-    _loadProducts();
+    loadProducts();
   }
 
   Future<void> _initSpeechWarmup() async {
     try {
-      _speechReady = await _speech.initialize();
+      speechReady = await speech.initialize();
     } catch (_) {
-      _speechReady = false;
+      speechReady = false;
     }
   }
 
   void _onVoiceTriggered() {
-    if (!mounted) return;
-    _openVoiceBillingSheet();
+    final ctx = hostContext;
+    if (isClosed || ctx == null || !ctx.mounted) return;
+    openVoiceBillingSheet(ctx);
   }
 
   void _syncProductsFromCache() {
-    final cached = widget.posApi.offlineSync.snapshot?.products;
-    if (cached == null || cached.isEmpty || !mounted) return;
+    final cached = posApi.offlineSync.snapshot?.products;
+    if (cached == null || cached.isEmpty || isClosed) return;
     final map = {for (final p in cached) p.id: p};
-    setState(() {
-      if (_products.isEmpty) {
-        _products = cached;
-        _categories = {'ALL', ...cached.map((p) => p.category).where((c) => c.isNotEmpty)}.toList();
-        _loading = false;
-      } else {
-        _products = _products.map((p) => map[p.id] ?? p).toList();
+    if (products.isEmpty) {
+      products = cached;
+      categories = {'ALL', ...cached.map((p) => p.category).where((c) => c.isNotEmpty)}.toList();
+      loading = false;
+    } else {
+      products = products.map((p) => map[p.id] ?? p).toList();
+    }
+    if (!isClosed) update();
+  }
+
+  @override
+  void onClose() {
+    posApi.offlineSync.removeListener(_syncProductsFromCache);
+    voiceTrigger?.removeListener(_onVoiceTriggered);
+    _debounce?.cancel();
+    _noticeTimer?.cancel();
+    searchController.dispose();
+    super.onClose();
+  }
+
+  void _setCartNotice(String msg) {
+    if (isClosed) return;
+    _noticeTimer?.cancel();
+    cartNotice = msg;
+    update();
+    _noticeTimer = Timer(const Duration(milliseconds: 2200), () {
+      if (!isClosed) {
+        cartNotice = null;
+        update();
       }
     });
   }
 
-  @override
-  void dispose() {
-    widget.posApi.offlineSync.removeListener(_syncProductsFromCache);
-    widget.voiceTrigger?.removeListener(_onVoiceTriggered);
-    _debounce?.cancel();
-    _noticeTimer?.cancel();
-    _searchController.dispose();
-    super.dispose();
-  }
-
-  void _setCartNotice(String msg) {
-    if (!mounted) return;
-    _noticeTimer?.cancel();
-    setState(() => _cartNotice = msg);
-    _noticeTimer = Timer(const Duration(milliseconds: 2200), () {
-      if (mounted) setState(() => _cartNotice = null);
-    });
-  }
-
-  Future<void> _loadProducts() async {
-    setState(() {
-      if (_products.isEmpty) _loading = true;
-      _error = null;
-    });
+  Future<void> loadProducts() async {
+    if (products.isEmpty) loading = true;
+    error = null;
+    if (!isClosed) update();
     try {
-      final res = await widget.posApi.fetchProducts(
-        widget.session,
-        q: _searchController.text,
-        category: _selectedCategory,
+      final res = await posApi.fetchProducts(
+        session,
+        q: searchController.text,
+        category: selectedCategory,
         limit: 100,
       );
-      if (!mounted) return;
-      setState(() {
-        _products = res.products;
-        final cats = {'ALL', ...res.categories};
-        _categories = cats.toList();
-      });
+      if (isClosed) return;
+      products = res.products;
+      final cats = {'ALL', ...res.categories};
+      categories = cats.toList();
+      update();
     } on PosApiException catch (e) {
-      if (mounted) setState(() => _error = e.message);
+      if (!isClosed) {
+        error = e.message;
+        update();
+      }
     } catch (_) {
-      if (mounted) setState(() => _error = 'Failed to load catalog.');
+      if (!isClosed) {
+        error = 'Failed to load catalog.';
+        update();
+      }
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (!isClosed) {
+        loading = false;
+        update();
+      }
     }
   }
 
-  void _onSearchChanged(String _) {
-    setState(() {});
+  void onSearchChanged(String _) {
+    update();
     _debounce?.cancel();
-    _debounce = Timer(const Duration(milliseconds: 220), _loadProducts);
+    _debounce = Timer(const Duration(milliseconds: 220), loadProducts);
   }
 
-  static bool _isWeightUnit(String unit) {
+  static bool isWeightUnit(String unit) {
     final u = unit.trim().toLowerCase();
     return const {'kg', 'g', 'gm', 'ltr', 'ml', 'ft', 'mtr'}.contains(u);
   }
 
-  List<PosProduct> get _searchSuggestions {
-    final q = _searchController.text.trim().toLowerCase();
+  List<PosProduct> get searchSuggestions {
+    final q = searchController.text.trim().toLowerCase();
     if (q.isEmpty) return const [];
-    final pool = <PosProduct>[..._products];
+    final pool = <PosProduct>[...products];
     final seen = {for (final p in pool) p.id};
-    for (final cp in widget.posApi.offlineSync.snapshot?.products ?? const <PosProduct>[]) {
+    for (final cp in posApi.offlineSync.snapshot?.products ?? const <PosProduct>[]) {
       if (seen.add(cp.id)) pool.add(cp);
     }
     return pool
@@ -172,63 +182,68 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
         .toList();
   }
 
-  Future<void> _lookupSubmittedBarcode(String rawCode) async {
+  Future<void> lookupSubmittedBarcode(String rawCode) async {
     final code = rawCode.trim();
     if (code.isEmpty) return;
     final clean = code.toLowerCase();
-    for (final p in _products) {
+    for (final p in products) {
       if (p.barcode.toLowerCase() == clean || p.sku.toLowerCase() == clean) {
-        if (_addToCart(p, 1)) {
-          _searchController.clear();
-          _showMsg('Added ${p.name} to bill');
-          _loadProducts();
+        if (addToCart(p, 1)) {
+          searchController.clear();
+          showMsg('Added ${p.name} to bill');
+          loadProducts();
         }
         return;
       }
     }
     try {
-      final res = await widget.posApi.lookupBarcode(widget.session, code);
-      if (!mounted) return;
-      if (res.inStoreProduct != null && _addToCart(res.inStoreProduct!, 1)) {
-        _searchController.clear();
-        _showMsg('Added ${res.inStoreProduct!.name} to bill');
-        _loadProducts();
+      final res = await posApi.lookupBarcode(session, code);
+      if (isClosed) return;
+      if (res.inStoreProduct != null && addToCart(res.inStoreProduct!, 1)) {
+        searchController.clear();
+        showMsg('Added ${res.inStoreProduct!.name} to bill');
+        loadProducts();
       }
     } catch (_) {}
   }
 
-  Future<void> _openWeightPriceSheet(PosProduct product) async {
+  Future<void> openWeightPriceSheet(BuildContext context, PosProduct product) async {
     final unitLower = product.unit.trim().toLowerCase();
     final isKgOrLtr = unitLower == 'kg' || unitLower == 'ltr';
-    String mode = isKgOrLtr ? 'RUPEES' : 'QTY';
+    final mode = (isKgOrLtr ? 'RUPEES' : 'QTY').obs;
     final rupeesCtrl = TextEditingController(text: '20');
     final gramsCtrl = TextEditingController(text: '250');
     final qtyCtrl = TextEditingController(text: '1');
     final rateCtrl = TextEditingController(
       text: product.sellingPrice.toStringAsFixed(product.sellingPrice % 1 == 0 ? 0 : 2),
     );
+    final rupeesText = '20'.obs;
+    final gramsText = '250'.obs;
+    final qtyText = '1'.obs;
+    final rateText = rateCtrl.text.obs;
 
     final ok = await PosFormSheet.show<bool>(
       context,
       title: product.name,
       subtitle: 'Stock: ${formatQtyClean(product.stockQty)} ${product.unit} • Std ${formatInr(product.sellingPrice)}/${product.unit}',
-      icon: Icons.scale_rounded,
-      bodyBuilder: (ctx, setSheetState) {
-        final rate = (double.tryParse(rateCtrl.text.trim()) ?? product.sellingPrice)
+      icon: HugeIcons.strokeRoundedWeightScale01,
+      bodyBuilder: (ctx, _) => Obx(() {
+        final curMode = mode.value;
+        final rate = (double.tryParse(rateText.value.trim()) ?? product.sellingPrice)
             .clamp(0.5, 999999.0);
-        final rs = double.tryParse(rupeesCtrl.text.trim()) ?? 0;
-        final gm = double.tryParse(gramsCtrl.text.trim()) ?? 0;
-        final qDirect = double.tryParse(qtyCtrl.text.trim()) ?? 0;
+        final rs = double.tryParse(rupeesText.value.trim()) ?? 0;
+        final gm = double.tryParse(gramsText.value.trim()) ?? 0;
+        final qDirect = double.tryParse(qtyText.value.trim()) ?? 0;
 
-        final calcQty = mode == 'RUPEES'
+        final calcQty = curMode == 'RUPEES'
             ? double.parse((rs / rate).toStringAsFixed(3))
-            : mode == 'GRAMS'
+            : curMode == 'GRAMS'
             ? double.parse((isKgOrLtr ? gm / 1000 : gm).toStringAsFixed(3))
             : double.parse(qDirect.toStringAsFixed(3));
-        final calcUnitPrice = (mode == 'RUPEES' && calcQty > 0)
+        final calcUnitPrice = (curMode == 'RUPEES' && calcQty > 0)
             ? double.parse((rs / calcQty).toStringAsFixed(2))
             : rate;
-        final totalDisplay = mode == 'RUPEES' ? rs : (calcQty * rate);
+        final totalDisplay = curMode == 'RUPEES' ? rs : (calcQty * rate);
         final gramsEq = isKgOrLtr ? (calcQty * 1000).round() : calcQty;
 
         return Column(
@@ -241,15 +256,15 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
                 ButtonSegment(value: 'GRAMS', label: Text(isKgOrLtr ? 'By Grams' : 'Units')),
                 const ButtonSegment(value: 'QTY', label: Text('Qty & Rate')),
               ],
-              selected: {mode},
-              onSelectionChanged: (s) => setSheetState(() => mode = s.first),
+              selected: {curMode},
+              onSelectionChanged: (s) => mode.value = s.first,
             ),
             const SizedBox(height: 12),
-            if (mode == 'RUPEES') ...[
+            if (curMode == 'RUPEES') ...[
               TextField(
                 controller: rupeesCtrl,
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                onChanged: (_) => setSheetState(() {}),
+                onChanged: (v) => rupeesText.value = v,
                 decoration: const InputDecoration(
                   labelText: 'Customer Rupees Amount (₹)',
                   prefixText: '₹ ',
@@ -264,16 +279,16 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
                     label: Text('₹$amt', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
                     onPressed: () {
                       rupeesCtrl.text = '$amt';
-                      setSheetState(() {});
+                      rupeesText.value = '$amt';
                     },
                   );
                 }).toList(),
               ),
-            ] else if (mode == 'GRAMS') ...[
+            ] else if (curMode == 'GRAMS') ...[
               TextField(
                 controller: gramsCtrl,
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                onChanged: (_) => setSheetState(() {}),
+                onChanged: (v) => gramsText.value = v,
                 decoration: InputDecoration(
                   labelText: unitLower == 'ltr' ? 'Millilitres (ml)' : 'Exact Grams (g)',
                 ),
@@ -291,7 +306,7 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
                       ),
                       onPressed: () {
                         gramsCtrl.text = '$g';
-                        setSheetState(() {});
+                        gramsText.value = '$g';
                       },
                     );
                   }).toList(),
@@ -301,7 +316,7 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
               TextField(
                 controller: qtyCtrl,
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                onChanged: (_) => setSheetState(() {}),
+                onChanged: (v) => qtyText.value = v,
                 decoration: InputDecoration(labelText: 'Quantity (${product.unit})'),
               ),
             ],
@@ -309,7 +324,7 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
             TextField(
               controller: rateCtrl,
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              onChanged: (_) => setSheetState(() {}),
+              onChanged: (v) => rateText.value = v,
               decoration: InputDecoration(labelText: 'Manual Rate Override (₹/${product.unit})'),
             ),
             const SizedBox(height: 12),
@@ -339,149 +354,145 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
               style: FilledButton.styleFrom(backgroundColor: PosTheme.primary),
               onPressed: calcQty > 0
                   ? () {
-                      final added = _addToCart(product, calcQty, calcUnitPrice);
+                      final added = addToCart(product, calcQty, calcUnitPrice);
                       if (added) Navigator.pop(ctx, true);
                     }
                   : null,
-              icon: const Icon(Icons.add_shopping_cart_rounded, size: 18),
+              icon: const AppIcon(HugeIcons.strokeRoundedShoppingCartAdd01, size: 18),
               label: const Text('Add to Bill'),
             ),
           ],
         );
-      },
+      }),
     );
-    if (ok == true && mounted) {
-      _showMsg('Added ${product.name} to bill');
+    if (ok == true && !isClosed) {
+      showMsg('Added ${product.name} to bill');
     }
   }
 
-  double _cartQtyFor(String productId) {
-    for (final line in _cart) {
+  double cartQtyFor(String productId) {
+    for (final line in cart) {
       if (line.product.id == productId) return line.qty;
     }
     return 0;
   }
 
-  bool _addToCart(PosProduct product, [double qty = 1, double? customPrice]) {
+  bool addToCart(PosProduct product, [double qty = 1, double? customPrice]) {
     final isSvc = isServiceUnitFlutter(product.unit);
     if (!isSvc && product.stockQty <= 0) {
-      _showMsg('${product.name} is out of stock.', isError: true);
+      showMsg('${product.name} is out of stock.', isError: true);
       return false;
     }
     final cleanStep = double.parse(qty.toStringAsFixed(3));
-    final existingIdx = _cart.indexWhere((l) => l.product.id == product.id);
+    final existingIdx = cart.indexWhere((l) => l.product.id == product.id);
     if (existingIdx >= 0) {
-      final existing = _cart[existingIdx];
+      final existing = cart[existingIdx];
       final nextQty = double.parse((existing.qty + cleanStep).toStringAsFixed(3));
       if (!isSvc && nextQty > product.stockQty) {
         HapticFeedback.vibrate();
-        _showMsg(
+        showMsg(
           'Only ${formatQtyClean(product.stockQty)} ${product.unit} left in stock.',
           isError: true,
         );
         return false;
       }
       HapticFeedback.selectionClick();
-      setState(() {
-        _cart[existingIdx] = existing.copyWith(
-          qty: nextQty,
-          customPrice: customPrice,
-        );
-      });
+      cart[existingIdx] = existing.copyWith(
+        qty: nextQty,
+        customPrice: customPrice,
+      );
+      update();
       return true;
     }
     if (!isSvc && cleanStep > product.stockQty) {
       HapticFeedback.vibrate();
-      _showMsg(
+      showMsg(
         'Only ${formatQtyClean(product.stockQty)} ${product.unit} left in stock.',
         isError: true,
       );
       return false;
     }
     HapticFeedback.selectionClick();
-    setState(() {
-      _cart.add(CartLine(product: product, qty: cleanStep, customPrice: customPrice));
-    });
+    cart.add(CartLine(product: product, qty: cleanStep, customPrice: customPrice));
+    update();
     return true;
   }
 
-  void _setCartQty(String productId, double nextQty) {
-    setState(() {
-      final idx = _cart.indexWhere((l) => l.product.id == productId);
-      if (idx < 0) return;
-      final isSvc = isServiceUnitFlutter(_cart[idx].product.unit);
-      if (nextQty <= 0) {
-        _cart.removeAt(idx);
-      } else if (!isSvc && nextQty > _cart[idx].product.stockQty) {
-        _showMsg(
-          'Max stock available: ${formatQtyClean(_cart[idx].product.stockQty)}',
-          isError: true,
-        );
-      } else {
-        _cart[idx] = _cart[idx].copyWith(qty: nextQty);
-      }
-    });
+  void setCartQty(String productId, double nextQty) {
+    final idx = cart.indexWhere((l) => l.product.id == productId);
+    if (idx < 0) return;
+    final isSvc = isServiceUnitFlutter(cart[idx].product.unit);
+    if (nextQty <= 0) {
+      cart.removeAt(idx);
+    } else if (!isSvc && nextQty > cart[idx].product.stockQty) {
+      showMsg(
+        'Max stock available: ${formatQtyClean(cart[idx].product.stockQty)}',
+        isError: true,
+      );
+    } else {
+      cart[idx] = cart[idx].copyWith(qty: nextQty);
+    }
+    update();
   }
 
-  Future<void> _scanForBilling() async {
+  Future<void> scanForBilling(BuildContext context) async {
     final code = await BarcodeScanModal.scanOnce(
       context,
       title: 'Scan Item for Bill',
       subtitle: 'Add directly to current POS cart',
     );
-    if (code == null || !mounted) return;
+    if (code == null || isClosed) return;
 
     final clean = code.toLowerCase();
-    for (final p in _products) {
+    for (final p in products) {
       if (p.barcode.toLowerCase() == clean || p.sku.toLowerCase() == clean) {
-        if (_addToCart(p, 1)) {
-          _showMsg('Added ${p.name} to bill');
+        if (addToCart(p, 1)) {
+          showMsg('Added ${p.name} to bill');
         }
         return;
       }
     }
 
     try {
-      final res = await widget.posApi.lookupBarcode(widget.session, code);
-      if (!mounted) return;
+      final res = await posApi.lookupBarcode(session, code);
+      if (isClosed) return;
       if (res.inStoreProduct != null) {
-        if (_addToCart(res.inStoreProduct!, 1)) {
-          _showMsg('Added ${res.inStoreProduct!.name} to bill');
+        if (addToCart(res.inStoreProduct!, 1)) {
+          showMsg('Added ${res.inStoreProduct!.name} to bill');
         }
       } else {
         HapticFeedback.vibrate();
-        _showMsg(
+        showMsg(
           'Invalid barcode ($code) — Product not found in store. Please add it from Stock first.',
           isError: true,
         );
       }
     } catch (_) {
-      if (mounted) {
-        _showMsg('Could not check barcode ($code).', isError: true);
+      if (!isClosed) {
+        showMsg('Could not check barcode ($code).', isError: true);
       }
     }
   }
 
-  void _holdCurrentBill() {
-    if (_cart.isEmpty) return;
-    setState(() {
-      _heldBills.insert(
-        0,
-        HeldBill(
-          id: DateTime.now().millisecondsSinceEpoch.toString(),
-          label: 'Hold #${_heldBills.length + 1} (${_cart.length} items)',
-          lines: List.of(_cart),
-          customerName: 'Walk-in Customer',
-          customerPhone: '',
-          createdAt: DateTime.now(),
-        ),
-      );
-      _cart.clear();
-    });
-    _showMsg('Bill placed on Hold');
+  void holdCurrentBill() {
+    if (cart.isEmpty) return;
+    heldBills.insert(
+      0,
+      HeldBill(
+        id: DateTime.now().millisecondsSinceEpoch.toString(),
+        label: 'Hold #${heldBills.length + 1} (${cart.length} items)',
+        lines: List.of(cart),
+        customerName: 'Walk-in Customer',
+        customerPhone: '',
+        createdAt: DateTime.now(),
+      ),
+    );
+    cart.clear();
+    update();
+    showMsg('Bill placed on Hold');
   }
 
-  void _showHeldBillsSheet() {
+  void showHeldBillsSheet(BuildContext context) {
     showModalBottomSheet<void>(
       context: context,
       builder: (ctx) => SafeArea(
@@ -496,17 +507,17 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
                 style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
               ),
               const SizedBox(height: 10),
-              if (_heldBills.isEmpty)
+              if (heldBills.isEmpty)
                 const Padding(
                   padding: EdgeInsets.symmetric(vertical: 20),
                   child: Center(child: Text('No bills on hold right now.')),
                 )
               else
-                ..._heldBills.map(
+                ...heldBills.map(
                   (h) => ListTile(
                     leading: const CircleAvatar(
                       backgroundColor: PosTheme.amberSoft,
-                      child: Icon(Icons.pause_rounded, color: PosTheme.amber),
+                      child: AppIcon(HugeIcons.strokeRoundedPause, color: PosTheme.amber),
                     ),
                     title: Text(h.label),
                     subtitle: Text(
@@ -517,12 +528,11 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
                     trailing: FilledButton(
                       onPressed: () {
                         Navigator.pop(ctx);
-                        setState(() {
-                          _cart
-                            ..clear()
-                            ..addAll(h.lines);
-                          _heldBills.removeWhere((b) => b.id == h.id);
-                        });
+                        cart
+                          ..clear()
+                          ..addAll(h.lines);
+                        heldBills.removeWhere((b) => b.id == h.id);
+                        update();
                       },
                       child: const Text('Resume'),
                     ),
@@ -543,8 +553,8 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
     required double gstRate,
   }) {
     final prod = PosProduct(
-      id: 'voice_${DateTime.now().millisecondsSinceEpoch}_${_cart.length}',
-      storeId: widget.session.storeId ?? '',
+      id: 'voice_${DateTime.now().millisecondsSinceEpoch}_${cart.length}',
+      storeId: session.storeId ?? '',
       name: name,
       sku: 'LOOSE',
       barcode: 'LOOSE',
@@ -560,19 +570,18 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
       isActive: true,
     );
     HapticFeedback.selectionClick();
-    setState(() {
-      _cart.add(CartLine(product: prod, qty: qty));
-    });
+    cart.add(CartLine(product: prod, qty: qty));
+    update();
   }
 
   ({int added, int updatedGst, List<VoiceAction> unresolved}) _applyVoiceTranscript(
     String transcript, {
     bool showToastOnResult = true,
   }) {
-    final parsed = VoiceBillingParser.parse(transcript, _products);
+    final parsed = VoiceBillingParser.parse(transcript, products);
     if (parsed.actions.isEmpty) {
       if (showToastOnResult) {
-        _showMsg('Could not understand items from: "$transcript"', isError: true);
+        showMsg('Could not understand items from: "$transcript"', isError: true);
       }
       return (added: 0, updatedGst: 0, unresolved: const <VoiceAction>[]);
     }
@@ -587,25 +596,25 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
     for (final act in parsed.actions) {
       switch (act.type) {
         case VoiceActionType.clearBill:
-          setState(() => _cart.clear());
+          cart.clear();
+          update();
           break;
         case VoiceActionType.addItem:
           if (act.product != null) {
-            if (_addToCart(act.product!, act.qty ?? 1)) {
+            if (addToCart(act.product!, act.qty ?? 1)) {
               added++;
               lastMatchedName = act.product!.name;
               if (act.gstRate != null && act.gstRate != act.product!.gstRate) {
-                setState(() {
-                  final i = _cart.indexWhere((l) => l.product.id == act.product!.id);
-                  if (i >= 0) {
-                    _cart[i] = CartLine(
-                      product: _cart[i].product.copyWith(gstRate: act.gstRate),
-                      qty: _cart[i].qty,
-                      discountPct: _cart[i].discountPct,
-                    );
-                    updatedGst++;
-                  }
-                });
+                final i = cart.indexWhere((l) => l.product.id == act.product!.id);
+                if (i >= 0) {
+                  cart[i] = CartLine(
+                    product: cart[i].product.copyWith(gstRate: act.gstRate),
+                    qty: cart[i].qty,
+                    discountPct: cart[i].discountPct,
+                  );
+                  updatedGst++;
+                  update();
+                }
               }
             }
           } else {
@@ -615,57 +624,55 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
           break;
         case VoiceActionType.setGst:
           final gst = act.gstRate ?? 5;
-          setState(() {
-            final target = (act.itemName ?? lastMatchedName ?? '').trim();
-            if (target.isEmpty) {
-              for (var i = 0; i < _cart.length; i++) {
-                final line = _cart[i];
-                final nextRate = act.isAdditiveGst
-                    ? (line.product.gstRate + gst).clamp(0.0, 28.0)
-                    : gst;
-                _cart[i] = CartLine(
-                  product: line.product.copyWith(gstRate: nextRate),
-                  qty: line.qty,
-                  discountPct: line.discountPct,
-                );
-                updatedGst++;
-              }
-            } else {
-              var idx = _cart.indexWhere(
-                (l) => VoiceBillingParser.phoneticMatch(l.product.name, target),
+          final target = (act.itemName ?? lastMatchedName ?? '').trim();
+          if (target.isEmpty) {
+            for (var i = 0; i < cart.length; i++) {
+              final line = cart[i];
+              final nextRate = act.isAdditiveGst
+                  ? (line.product.gstRate + gst).clamp(0.0, 28.0)
+                  : gst;
+              cart[i] = CartLine(
+                product: line.product.copyWith(gstRate: nextRate),
+                qty: line.qty,
+                discountPct: line.discountPct,
               );
-              if (idx < 0 && _cart.isNotEmpty) idx = _cart.length - 1;
-              if (idx >= 0) {
-                final line = _cart[idx];
-                final nextRate = act.isAdditiveGst
-                    ? (line.product.gstRate + gst).clamp(0.0, 28.0)
-                    : gst;
-                _cart[idx] = CartLine(
-                  product: line.product.copyWith(gstRate: nextRate),
-                  qty: line.qty,
-                  discountPct: line.discountPct,
-                );
-                updatedGst++;
-              }
+              updatedGst++;
             }
-          });
+          } else {
+            var idx = cart.indexWhere(
+              (l) => VoiceBillingParser.phoneticMatch(l.product.name, target),
+            );
+            if (idx < 0 && cart.isNotEmpty) idx = cart.length - 1;
+            if (idx >= 0) {
+              final line = cart[idx];
+              final nextRate = act.isAdditiveGst
+                  ? (line.product.gstRate + gst).clamp(0.0, 28.0)
+                  : gst;
+              cart[idx] = CartLine(
+                product: line.product.copyWith(gstRate: nextRate),
+                qty: line.qty,
+                discountPct: line.discountPct,
+              );
+              updatedGst++;
+            }
+          }
+          update();
           break;
         case VoiceActionType.setPayment:
-          _voicePaymentMode = act.paymentMode;
+          voicePaymentMode = act.paymentMode;
           break;
         case VoiceActionType.setCustomer:
-          if (act.customerName != null) _voiceCustomerName = act.customerName;
-          if (act.customerPhone != null) _voiceCustomerPhone = act.customerPhone;
+          if (act.customerName != null) voiceCustomerName = act.customerName;
+          if (act.customerPhone != null) voiceCustomerPhone = act.customerPhone;
           break;
         case VoiceActionType.removeItem:
           final t = (act.itemName ?? '').trim();
-          setState(() {
-            _cart.removeWhere((l) => VoiceBillingParser.phoneticMatch(l.product.name, t));
-          });
+          cart.removeWhere((l) => VoiceBillingParser.phoneticMatch(l.product.name, t));
+          update();
           break;
         case VoiceActionType.setDiscount:
-          _voiceDiscountType = act.discountType ?? 'FLAT';
-          _voiceDiscountValue = act.discountValue ?? 0;
+          voiceDiscountType = act.discountType ?? 'FLAT';
+          voiceDiscountValue = act.discountValue ?? 0;
           break;
       }
     }
@@ -677,7 +684,7 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
         );
       } else if (unresolved.isNotEmpty) {
         final missing = unresolved.first.itemName ?? 'Product';
-        _showMsg(
+        showMsg(
           unresolved.first.suggestions.isNotEmpty
               ? 'Select a matching product for "$missing"'
               : 'Product "$missing" not found in catalog',
@@ -689,9 +696,10 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
     return (added: added, updatedGst: updatedGst, unresolved: unresolved);
   }
 
-  Future<void> _openVoiceBillingSheet() async {
+  Future<void> openVoiceBillingSheet(BuildContext context) async {
     final textCtrl = TextEditingController();
-    var listening = false;
+    final listening = false.obs;
+    final spokenText = ''.obs;
     var autoStartTriggered = false;
     var sheetClosed = false;
     var handledFinal = false;
@@ -700,12 +708,14 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
       context,
       title: 'Direct Voice Billing',
       subtitle: 'Mic starts automatically — speak catalog product, qty & GST %',
-      icon: Icons.mic_rounded,
+      icon: HugeIcons.strokeRoundedMic01,
       accentColor: Colors.white,
-      bodyBuilder: (ctx, setS) {
-        final preview = textCtrl.text.trim().isEmpty
+      bodyBuilder: (ctx, _) => Obx(() {
+        final isListening = listening.value;
+        final curText = spokenText.value;
+        final preview = curText.trim().isEmpty
             ? const <VoiceAction>[]
-            : VoiceBillingParser.parse(textCtrl.text, _products).actions;
+            : VoiceBillingParser.parse(curText, products).actions;
 
         Future<void> finishWithTranscript(String raw) async {
           if (raw.isEmpty || sheetClosed) return;
@@ -718,20 +728,19 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
             );
           } else if (res.unresolved.isNotEmpty && res.added > 0) {
             _setCartNotice('✓ Added ${res.added} item(s)');
-            if (ctx.mounted) setS(() {});
           }
         }
 
         Future<void> startListening() async {
-          if (listening || sheetClosed) return;
+          if (listening.value || sheetClosed) return;
           handledFinal = false;
-          if (!_speechReady) {
-            _speechReady = await _speech.initialize(
+          if (!speechReady) {
+            speechReady = await speech.initialize(
               onStatus: (st) {
                 if ((st == 'done' || st == 'notListening') &&
                     ctx.mounted &&
                     !sheetClosed) {
-                  setS(() => listening = false);
+                  listening.value = false;
                   final txt = textCtrl.text.trim();
                   if (!handledFinal && txt.isNotEmpty) {
                     handledFinal = true;
@@ -740,27 +749,28 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
                 }
               },
               onError: (_) {
-                if (ctx.mounted) setS(() => listening = false);
+                listening.value = false;
               },
             );
           }
-          if (!_speechReady) {
-            if (ctx.mounted) setS(() => listening = false);
+          if (!speechReady) {
+            listening.value = false;
             return;
           }
           SystemSound.play(SystemSoundType.click);
           HapticFeedback.mediumImpact();
-          if (ctx.mounted) setS(() => listening = true);
-          await _speech.listen(
+          listening.value = true;
+          await speech.listen(
             listenOptions: SpeechListenOptions(partialResults: true),
             onResult: (res) {
               if (!ctx.mounted || sheetClosed) return;
-              setS(() => textCtrl.text = res.recognizedWords);
+              textCtrl.text = res.recognizedWords;
+              spokenText.value = res.recognizedWords;
               if (res.finalResult &&
                   !handledFinal &&
                   res.recognizedWords.trim().isNotEmpty) {
                 handledFinal = true;
-                setS(() => listening = false);
+                listening.value = false;
                 finishWithTranscript(res.recognizedWords.trim());
               }
             },
@@ -768,9 +778,9 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
         }
 
         Future<void> stopListening() async {
-          await _speech.stop();
+          await speech.stop();
           SystemSound.play(SystemSoundType.click);
-          if (ctx.mounted) setS(() => listening = false);
+          listening.value = false;
         }
 
         if (!autoStartTriggered) {
@@ -802,10 +812,10 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
             Container(
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
-                color: listening ? const Color(0xFFFFF1F2) : const Color(0xFFEEF2FF),
+                color: isListening ? const Color(0xFFFFF1F2) : const Color(0xFFEEF2FF),
                 borderRadius: BorderRadius.circular(14),
                 border: Border.all(
-                  color: listening
+                  color: isListening
                       ? PosTheme.danger.withValues(alpha: 0.4)
                       : PosTheme.indigo.withValues(alpha: 0.3),
                 ),
@@ -813,13 +823,13 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
               child: Row(
                 children: [
                   InkWell(
-                    onTap: listening ? stopListening : startListening,
+                    onTap: isListening ? stopListening : startListening,
                     borderRadius: BorderRadius.circular(30),
                     child: CircleAvatar(
                       radius: 22,
-                      backgroundColor: listening ? PosTheme.danger : PosTheme.indigo,
-                      child: Icon(
-                        listening ? Icons.stop_rounded : Icons.mic_rounded,
+                      backgroundColor: isListening ? PosTheme.danger : PosTheme.indigo,
+                      child: AppIcon(
+                        isListening ? HugeIcons.strokeRoundedStop : HugeIcons.strokeRoundedMic01,
                         color: Colors.white,
                       ),
                     ),
@@ -830,15 +840,15 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          listening
+                          isListening
                               ? 'Listening directly... Bolte rahiye'
-                              : _speechReady
+                              : speechReady
                                   ? 'Tap Mic to speak again'
                                   : 'Speech unavailable — type below',
                           style: TextStyle(
                             fontWeight: FontWeight.w800,
                             fontSize: 13.5,
-                            color: listening ? PosTheme.dangerDark : PosTheme.ink,
+                            color: isListening ? PosTheme.dangerDark : PosTheme.ink,
                           ),
                         ),
                         const Text(
@@ -857,14 +867,17 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
             TextField(
               controller: textCtrl,
               maxLines: 2,
-              onChanged: (_) => setS(() {}),
+              onChanged: (v) => spokenText.value = v,
               decoration: InputDecoration(
                 labelText: 'Spoken / Typed Command',
                 hintText: 'e.g. 2 colgate aur colgate me 5% gst add kare',
-                suffixIcon: textCtrl.text.isNotEmpty
+                suffixIcon: curText.isNotEmpty
                     ? IconButton(
-                        icon: const Icon(Icons.clear_rounded),
-                        onPressed: () => setS(() => textCtrl.clear()),
+                        icon: const AppIcon(HugeIcons.strokeRoundedCancel01),
+                        onPressed: () {
+                          textCtrl.clear();
+                          spokenText.value = '';
+                        },
                       )
                     : null,
               ),
@@ -932,7 +945,7 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
                   child: Row(
                     children: [
                       ProductThumbnail(
-                        serverUrl: widget.session.serverUrl,
+                        serverUrl: session.serverUrl,
                         imageUrl: sug.imageUrl,
                         size: 36,
                         borderRadius: 8,
@@ -972,20 +985,19 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
                             : () {
                                 SystemSound.play(SystemSoundType.click);
                                 final qty = sa.qty ?? 1;
-                                if (_addToCart(sug, qty)) {
+                                if (addToCart(sug, qty)) {
                                   if ((sa.gstRate ?? 0) > 0) {
-                                    final idx = _cart.indexWhere((l) => l.product.id == sug.id);
+                                    final idx = cart.indexWhere((l) => l.product.id == sug.id);
                                     if (idx >= 0) {
-                                      setState(() {
-                                        _cart[idx] = CartLine(
-                                          product: _cart[idx].product.copyWith(gstRate: sa.gstRate),
-                                          qty: _cart[idx].qty,
-                                          discountPct: _cart[idx].discountPct,
-                                        );
-                                      });
+                                      cart[idx] = CartLine(
+                                        product: cart[idx].product.copyWith(gstRate: sa.gstRate),
+                                        qty: cart[idx].qty,
+                                        discountPct: cart[idx].discountPct,
+                                      );
+                                      update();
                                     }
                                   }
-                                  _showMsg('Added ${sug.name} to bill');
+                                  showMsg('Added ${sug.name} to bill');
                                   sheetClosed = true;
                                   Navigator.pop(ctx);
                                 }
@@ -1012,8 +1024,8 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
                 ),
                 child: Row(
                   children: [
-                    const Icon(
-                      Icons.search_off_rounded,
+                    const AppIcon(
+                      HugeIcons.strokeRoundedSearchRemove,
                       color: PosTheme.dangerDark,
                       size: 20,
                     ),
@@ -1032,7 +1044,8 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
                       onPressed: () {
                         sheetClosed = true;
                         Navigator.pop(ctx);
-                        _openLooseItemDialog(
+                        openLooseItemDialog(
+                          context,
                           initialName: nf.itemName ?? '',
                           initialQty: nf.qty ?? 1,
                           initialPrice: nf.unitPrice ?? 0,
@@ -1047,25 +1060,23 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
             ],
           ],
         );
-      },
-      footerBuilder: (ctx, setS) => Row(
+      }),
+      footerBuilder: (ctx, _) => Row(
         children: [
           Expanded(
             child: FilledButton.icon(
               style: FilledButton.styleFrom(backgroundColor: PosTheme.indigo),
               onPressed: () {
                 final raw = textCtrl.text.trim();
-                if (listening) _speech.stop();
+                if (listening.value) speech.stop();
                 if (raw.isEmpty) return;
                 final res = _applyVoiceTranscript(raw);
                 if (res.unresolved.isEmpty && (res.added > 0 || res.updatedGst > 0)) {
                   sheetClosed = true;
                   Navigator.pop(ctx);
-                } else {
-                  setS(() {});
                 }
               },
-              icon: const Icon(Icons.check_circle_outline_rounded),
+              icon: const AppIcon(HugeIcons.strokeRoundedCheckmarkCircle02),
               label: const Text('Apply Voice Command'),
             ),
           ),
@@ -1073,12 +1084,13 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
       ),
     );
     sheetClosed = true;
-    if (listening) {
-      await _speech.stop();
+    if (listening.value) {
+      await speech.stop();
     }
   }
 
-  Future<void> _openLooseItemDialog({
+  Future<void> openLooseItemDialog(
+    BuildContext context, {
     String initialName = '',
     double initialQty = 1,
     double initialPrice = 0,
@@ -1089,15 +1101,15 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
     final priceCtrl = TextEditingController(
       text: initialPrice > 0 ? initialPrice.toStringAsFixed(0) : '',
     );
-    var unit = 'kg';
-    var gst = initialGst;
+    final unit = 'kg'.obs;
+    final gst = initialGst.obs;
 
     final ok = await PosFormSheet.show<bool>(
       context,
       title: 'Add Loose / Custom Item',
       subtitle: 'Weight or non-barcoded custom entry with GST %',
-      icon: Icons.scale_rounded,
-      bodyBuilder: (ctx, setS) => Column(
+      icon: HugeIcons.strokeRoundedWeightScale01,
+      bodyBuilder: (ctx, _) => Obx(() => Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           TextField(
@@ -1119,13 +1131,13 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
               const SizedBox(width: 10),
               Expanded(
                 child: DropdownButtonFormField<String>(
-                  initialValue: unit,
+                  initialValue: unit.value,
                   isExpanded: true,
                   decoration: const InputDecoration(labelText: 'Unit'),
                   items: const ['kg', 'gm', 'pcs', 'ltr', 'box', 'pkt', 'dozen']
                       .map((u) => DropdownMenuItem(value: u, child: Text(u)))
                       .toList(),
-                  onChanged: (v) => setS(() => unit = v ?? unit),
+                  onChanged: (v) => unit.value = v ?? unit.value,
                 ),
               ),
             ],
@@ -1143,19 +1155,19 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
               const SizedBox(width: 10),
               Expanded(
                 child: DropdownButtonFormField<double>(
-                  initialValue: const [0.0, 5.0, 12.0, 18.0, 28.0].contains(gst) ? gst : 5.0,
+                  initialValue: const [0.0, 5.0, 12.0, 18.0, 28.0].contains(gst.value) ? gst.value : 5.0,
                   isExpanded: true,
                   decoration: const InputDecoration(labelText: 'GST Slab %'),
                   items: const [0.0, 5.0, 12.0, 18.0, 28.0]
                       .map((r) => DropdownMenuItem(value: r, child: Text('${r.toInt()}% GST')))
                       .toList(),
-                  onChanged: (v) => setS(() => gst = v ?? 0),
+                  onChanged: (v) => gst.value = v ?? 0,
                 ),
               ),
             ],
           ),
         ],
-      ),
+      )),
       footerBuilder: (ctx, _) => Row(
         children: [
           Expanded(
@@ -1170,7 +1182,7 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
             child: FilledButton.icon(
               style: FilledButton.styleFrom(backgroundColor: PosTheme.primary),
               onPressed: () => Navigator.pop(ctx, true),
-              icon: const Icon(Icons.add_shopping_cart_rounded, size: 18),
+              icon: const AppIcon(HugeIcons.strokeRoundedShoppingCartAdd01, size: 18),
               label: const Text('Add to Bill'),
             ),
           ),
@@ -1182,86 +1194,105 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
     final qty = double.tryParse(qtyCtrl.text.trim()) ?? 1;
     final price = double.tryParse(priceCtrl.text.trim()) ?? 0;
     if (name.isEmpty || qty <= 0) return;
-    _addLooseItemToCart(name: name, qty: qty, unit: unit, unitPrice: price, gstRate: gst);
+    _addLooseItemToCart(name: name, qty: qty, unit: unit.value, unitPrice: price, gstRate: gst.value);
   }
 
-  void _openCheckoutSheet() {
-    if (_cart.isEmpty) return;
+  void openCheckoutSheet(BuildContext context) {
+    if (cart.isEmpty) return;
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
       backgroundColor: Colors.transparent,
       builder: (_) => _CheckoutSheet(
-        posApi: widget.posApi,
-        session: widget.session,
-        initialCart: List.of(_cart),
-        catalogProducts: _products,
-        speech: _speech,
-        initialCustomerName: _voiceCustomerName,
-        initialCustomerPhone: _voiceCustomerPhone,
-        initialPaymentMode: _voicePaymentMode,
-        initialDiscountType: _voiceDiscountType,
-        initialDiscountValue: _voiceDiscountValue,
-        onQtyChanged: _setCartQty,
+        posApi: posApi,
+        session: session,
+        initialCart: List.of(cart),
+        catalogProducts: products,
+        speech: speech,
+        initialCustomerName: voiceCustomerName,
+        initialCustomerPhone: voiceCustomerPhone,
+        initialPaymentMode: voicePaymentMode,
+        initialDiscountType: voiceDiscountType,
+        initialDiscountValue: voiceDiscountValue,
+        onQtyChanged: setCartQty,
         onLinesSynced: (updatedLines) {
-          if (!mounted) return;
-          setState(() {
-            _cart
-              ..clear()
-              ..addAll(updatedLines);
-          });
+          if (isClosed) return;
+          cart
+            ..clear()
+            ..addAll(updatedLines);
+          update();
         },
         onCompleted: (invoice) {
-          setState(() {
-            _cart.clear();
-            _voiceCustomerName = null;
-            _voiceCustomerPhone = null;
-            _voicePaymentMode = null;
-            _voiceDiscountType = null;
-            _voiceDiscountValue = null;
-          });
+          cart.clear();
+          voiceCustomerName = null;
+          voiceCustomerPhone = null;
+          voicePaymentMode = null;
+          voiceDiscountType = null;
+          voiceDiscountValue = null;
+          update();
           if (invoice.id.startsWith('offline_inv_')) {
-            _showMsg(
+            showMsg(
               'Offline: Bill #${invoice.invoiceNo} saved & queued for cron sync ✓',
             );
           }
-          _loadProducts();
+          loadProducts();
           ReceiptSheet.show(
             context,
             invoice: invoice,
-            fallbackStore: widget.session.store,
+            fallbackStore: session.store,
           );
         },
       ),
     );
   }
 
-  void _showMsg(String text, {bool isError = false}) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).hideCurrentSnackBar();
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(text),
-        duration: const Duration(milliseconds: 1400),
-        margin: EdgeInsets.fromLTRB(
-          12,
-          0,
-          12,
-          _cart.isNotEmpty ? 84 : 16,
-        ),
-        backgroundColor: isError ? PosTheme.dangerDark : PosTheme.emerald,
-        behavior: SnackBarBehavior.floating,
-      ),
-    );
+  void showMsg(String text, {bool isError = false}) {
+    if (isClosed) return;
+    if (isError) {
+      AppToast.error(text, duration: const Duration(milliseconds: 1600));
+    } else {
+      AppToast.success(text, duration: const Duration(milliseconds: 1400));
+    }
   }
 
-  double get _cartGross => _cart.fold(0, (s, l) => s + l.lineNet);
-  int get _cartItemCount => _cart.length;
+  double get cartGross => cart.fold(0, (s, l) => s + l.lineNet);
+  int get cartItemCount => cart.length;
+}
+
+class MobileBillingScreen extends StatelessWidget {
+  const MobileBillingScreen({
+    super.key,
+    required this.posApi,
+    required this.session,
+    required this.onOpenPcScanner,
+    this.voiceTrigger,
+  });
+
+  final PosApi posApi;
+  final UserSession session;
+  final VoidCallback onOpenPcScanner;
+  final ValueNotifier<int>? voiceTrigger;
 
   @override
   Widget build(BuildContext context) {
-    final isHosp = VerticalCategoryPreset.forStore(widget.session.store).isHospitality;
+    return GetBuilder<MobileBillingScreenController>(
+      global: false,
+      init: MobileBillingScreenController(
+        posApi: posApi,
+        session: session,
+        onOpenPcScanner: onOpenPcScanner,
+        voiceTrigger: voiceTrigger,
+      ),
+      builder: (c) {
+        c.hostContext = context;
+        return _buildContent(context, c);
+      },
+    );
+  }
+
+  Widget _buildContent(BuildContext context, MobileBillingScreenController c) {
+    final isHosp = VerticalCategoryPreset.forStore(session.store).isHospitality;
     return Column(
       children: [
         // Top Search + Barcode Scan + Hold
@@ -1274,21 +1305,21 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
                 children: [
                   Expanded(
                     child: TextField(
-                      controller: _searchController,
-                      onChanged: _onSearchChanged,
+                      controller: c.searchController,
+                      onChanged: c.onSearchChanged,
                       textInputAction: TextInputAction.search,
-                      onSubmitted: _lookupSubmittedBarcode,
+                      onSubmitted: c.lookupSubmittedBarcode,
                       decoration: InputDecoration(
                         hintText: isHosp
                             ? 'Search dish, Fixed Thali, shortcode...'
                             : 'Search item, barcode, SKU...',
-                        prefixIcon: const Icon(Icons.search_rounded, size: 20),
-                        suffixIcon: _searchController.text.isNotEmpty
+                        prefixIcon: const AppIcon(HugeIcons.strokeRoundedSearch01, size: 20),
+                        suffixIcon: c.searchController.text.isNotEmpty
                             ? IconButton(
-                                icon: const Icon(Icons.clear, size: 18),
+                                icon: const AppIcon(HugeIcons.strokeRoundedCancel01, size: 18),
                                 onPressed: () {
-                                  _searchController.clear();
-                                  _loadProducts();
+                                  c.searchController.clear();
+                                  c.loadProducts();
                                 },
                               )
                             : null,
@@ -1308,7 +1339,7 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
                     Tooltip(
                       message: 'Scan Barcode into Cart',
                       child: InkWell(
-                        onTap: _scanForBilling,
+                        onTap: () => c.scanForBilling(context),
                         borderRadius: BorderRadius.circular(12),
                         child: Container(
                           padding: const EdgeInsets.all(9),
@@ -1316,8 +1347,8 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
                             color: PosTheme.primary,
                             borderRadius: BorderRadius.circular(12),
                           ),
-                          child: const Icon(
-                            Icons.qr_code_scanner_rounded,
+                          child: const AppIcon(
+                            HugeIcons.strokeRoundedQrCodeScan,
                             color: Colors.white,
                             size: 20,
                           ),
@@ -1329,31 +1360,31 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
                   Tooltip(
                     message: 'Hold / Resume Bill',
                     child: InkWell(
-                      onTap: _cart.isNotEmpty
-                          ? _holdCurrentBill
-                          : _showHeldBillsSheet,
-                      onLongPress: _showHeldBillsSheet,
+                      onTap: c.cart.isNotEmpty
+                          ? c.holdCurrentBill
+                          : () => c.showHeldBillsSheet(context),
+                      onLongPress: () => c.showHeldBillsSheet(context),
                       borderRadius: BorderRadius.circular(12),
                       child: Container(
                         padding: const EdgeInsets.all(9),
                         decoration: BoxDecoration(
-                          color: _heldBills.isNotEmpty
+                          color: c.heldBills.isNotEmpty
                               ? PosTheme.amberSoft
                               : PosTheme.bg,
                           borderRadius: BorderRadius.circular(12),
                           border: Border.all(
-                            color: _heldBills.isNotEmpty
+                            color: c.heldBills.isNotEmpty
                                 ? PosTheme.amber
                                 : PosTheme.border,
                           ),
                         ),
                         child: Badge(
-                          isLabelVisible: _heldBills.isNotEmpty,
-                          label: Text('${_heldBills.length}'),
-                          child: Icon(
-                            _cart.isNotEmpty
-                                ? Icons.pause_rounded
-                                : Icons.pending_actions_rounded,
+                          isLabelVisible: c.heldBills.isNotEmpty,
+                          label: Text('${c.heldBills.length}'),
+                          child: AppIcon(
+                            c.cart.isNotEmpty
+                                ? HugeIcons.strokeRoundedPause
+                                : HugeIcons.strokeRoundedClock01,
                             color: PosTheme.ink,
                             size: 20,
                           ),
@@ -1361,12 +1392,12 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
                       ),
                     ),
                   ),
-                  if (widget.session.store?.features.enableVoiceBilling ?? true) ...[
+                  if (session.store?.features.enableVoiceBilling ?? true) ...[
                     const SizedBox(width: 5),
                     Tooltip(
                       message: 'Hinglish Voice Billing',
                       child: InkWell(
-                        onTap: _openVoiceBillingSheet,
+                        onTap: () => c.openVoiceBillingSheet(context),
                         borderRadius: BorderRadius.circular(12),
                         child: Container(
                           padding: const EdgeInsets.all(9),
@@ -1374,8 +1405,8 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
                             color: PosTheme.indigo,
                             borderRadius: BorderRadius.circular(12),
                           ),
-                          child: const Icon(
-                            Icons.mic_rounded,
+                          child: const AppIcon(
+                            HugeIcons.strokeRoundedMic01,
                             color: Colors.white,
                             size: 20,
                           ),
@@ -1383,7 +1414,7 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
                       ),
                     ),
                   ],
-                  if (widget.session.store?.features.enableReturnExchange ?? true) ...[
+                  if (session.store?.features.enableReturnExchange ?? true) ...[
                     const SizedBox(width: 5),
                     Tooltip(
                       message: 'Return / Exchange with Scan',
@@ -1392,12 +1423,12 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
                           context,
                           MaterialPageRoute(
                             builder: (_) => ReturnExchangeScreen(
-                              posApi: widget.posApi,
-                              session: widget.session,
+                              posApi: posApi,
+                              session: session,
                             ),
                           ),
                         ).then((_) {
-                          if (mounted) _loadProducts();
+                          if (!c.isClosed) c.loadProducts();
                         }),
                         borderRadius: BorderRadius.circular(12),
                         child: Container(
@@ -1407,8 +1438,8 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
                             borderRadius: BorderRadius.circular(12),
                             border: Border.all(color: PosTheme.amber),
                           ),
-                          child: const Icon(
-                            Icons.assignment_return_rounded,
+                          child: const AppIcon(
+                            HugeIcons.strokeRoundedReturnRequest,
                             color: PosTheme.amber,
                             size: 20,
                           ),
@@ -1418,16 +1449,16 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
                   ],
                 ],
               ),
-              if (_searchSuggestions.isNotEmpty) ...[
+              if (c.searchSuggestions.isNotEmpty) ...[
                 const SizedBox(height: 6),
                 SizedBox(
                   height: 52,
                   child: ListView.separated(
                     scrollDirection: Axis.horizontal,
-                    itemCount: _searchSuggestions.length,
+                    itemCount: c.searchSuggestions.length,
                     separatorBuilder: (_, _) => const SizedBox(width: 6),
                     itemBuilder: (_, idx) {
-                      final sg = _searchSuggestions[idx];
+                      final sg = c.searchSuggestions[idx];
                       final out = !isServiceUnitFlutter(sg.unit) && sg.stockQty <= 0;
                       return Container(
                         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
@@ -1440,7 +1471,7 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             InkWell(
-                              onTap: out ? null : () => _addToCart(sg, 1),
+                              onTap: out ? null : () => c.addToCart(sg, 1),
                               child: Column(
                                 mainAxisAlignment: MainAxisAlignment.center,
                                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -1464,7 +1495,7 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
                             if (!out) ...[
                               const SizedBox(width: 6),
                               InkWell(
-                                onTap: () => _openWeightPriceSheet(sg),
+                                onTap: () => c.openWeightPriceSheet(context, sg),
                                 child: Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
                                   decoration: BoxDecoration(
@@ -1495,11 +1526,11 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
                       height: 42,
                       child: ListView.separated(
                         scrollDirection: Axis.horizontal,
-                        itemCount: _categories.length,
+                        itemCount: c.categories.length,
                         separatorBuilder: (_, _) => const SizedBox(width: 6),
                         itemBuilder: (_, idx) {
-                          final cat = _categories[idx];
-                          final active = _selectedCategory == cat;
+                          final cat = c.categories[idx];
+                          final active = c.selectedCategory == cat;
                           return ChoiceChip(
                             label: Text(
                               cat,
@@ -1511,14 +1542,16 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
                             ),
                             selected: active,
                             selectedColor: PosTheme.ink,
+                            checkmarkColor: Colors.white,
                             backgroundColor: PosTheme.bg,
                             side: BorderSide(
                               color: active ? PosTheme.ink : PosTheme.border,
                             ),
                             padding: const EdgeInsets.symmetric(horizontal: 6),
                             onSelected: (_) {
-                              setState(() => _selectedCategory = cat);
-                              _loadProducts();
+                              c.selectedCategory = cat;
+                              c.update();
+                              c.loadProducts();
                             },
                           );
                         },
@@ -1527,18 +1560,21 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
                   ),
                   const SizedBox(width: 6),
                   ActionChip(
-                    avatar: const Icon(Icons.add_rounded, size: 16, color: PosTheme.primary),
+                    avatar: const AppIcon(HugeIcons.strokeRoundedAdd01, size: 16, color: PosTheme.primary),
                     label: const Text('Loose', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
                     backgroundColor: PosTheme.emeraldSoft,
                     side: const BorderSide(color: PosTheme.primarySoft),
                     padding: EdgeInsets.zero,
-                    onPressed: _openLooseItemDialog,
+                    onPressed: () => c.openLooseItemDialog(context),
                   ),
                   IconButton(
-                    tooltip: _listView ? 'Switch to Grid View' : 'Switch to List View',
+                    tooltip: c.listView ? 'Switch to Grid View' : 'Switch to List View',
                     visualDensity: VisualDensity.compact,
-                    icon: Icon(_listView ? Icons.grid_view_rounded : Icons.view_list_rounded),
-                    onPressed: () => setState(() => _listView = !_listView),
+                    icon: AppIcon(c.listView ? HugeIcons.strokeRoundedGridView : HugeIcons.strokeRoundedLeftToRightListBullet),
+                    onPressed: () {
+                      c.listView = !c.listView;
+                      c.update();
+                    },
                   ),
                 ],
               ),
@@ -1549,12 +1585,12 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
         // Catalog Grid
         Expanded(
           child: RefreshIndicator(
-            onRefresh: _loadProducts,
-            child: _loading
+            onRefresh: c.loadProducts,
+            child: c.loading
                 ? const Center(
                     child: CircularProgressIndicator(color: PosTheme.primary),
                   )
-                : _error != null
+                : c.error != null
                 ? ListView(
                     children: [
                       const SizedBox(height: 80),
@@ -1562,12 +1598,12 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
                         child: Column(
                           children: [
                             Text(
-                              _error!,
+                              c.error!,
                               style: const TextStyle(color: PosTheme.primary),
                             ),
                             const SizedBox(height: 8),
                             FilledButton(
-                              onPressed: _loadProducts,
+                              onPressed: c.loadProducts,
                               child: const Text('Retry'),
                             ),
                           ],
@@ -1575,16 +1611,16 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
                       ),
                     ],
                   )
-                : _products.isEmpty
+                : c.products.isEmpty
                 ? ListView(
                     children: [
                       const SizedBox(height: 80),
                       Center(
                         child: Column(
                           children: [
-                            const Icon(
-                              Icons.inventory_2_outlined,
-                              size: 48,
+                            const AppIcon(
+                              HugeIcons.strokeRoundedPackage,
+                              size: 40,
                               color: PosTheme.muted,
                             ),
                             const SizedBox(height: 8),
@@ -1598,8 +1634,8 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
                             if (!isHosp) ...[
                               const SizedBox(height: 8),
                               OutlinedButton.icon(
-                                onPressed: widget.onOpenPcScanner,
-                                icon: const Icon(Icons.qr_code_scanner_rounded),
+                                onPressed: onOpenPcScanner,
+                                icon: const AppIcon(HugeIcons.strokeRoundedQrCodeScan),
                                 label: const Text('Open Wireless PC Scanner'),
                               ),
                             ],
@@ -1608,14 +1644,14 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
                       ),
                     ],
                   )
-                : _listView
+                : c.listView
                 ? ListView.separated(
                     padding: const EdgeInsets.fromLTRB(12, 10, 12, 16),
-                    itemCount: _products.length,
+                    itemCount: c.products.length,
                     separatorBuilder: (_, _) => const SizedBox(height: 8),
                     itemBuilder: (_, idx) {
-                      final p = _products[idx];
-                      final qtyInCart = _cartQtyFor(p.id);
+                      final p = c.products[idx];
+                      final qtyInCart = c.cartQtyFor(p.id);
                       final isSvc = isHosp || isServiceUnitFlutter(p.unit);
                       final out = !isSvc && p.isOutOfStock;
                       final atMax = !isSvc && (out || qtyInCart >= p.stockQty);
@@ -1632,7 +1668,7 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
                         child: Row(
                           children: [
                             ProductThumbnail(
-                              serverUrl: widget.session.serverUrl,
+                              serverUrl: session.serverUrl,
                               imageUrl: p.imageUrl,
                               size: 44,
                               borderRadius: 10,
@@ -1657,19 +1693,19 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
                                   IconButton(
-                                    icon: const Icon(Icons.remove_circle_outline, color: PosTheme.primary),
-                                    onPressed: () => _setCartQty(p.id, qtyInCart - 1),
+                                    icon: const AppIcon(HugeIcons.strokeRoundedRemoveCircle, color: PosTheme.primary),
+                                    onPressed: () => c.setCartQty(p.id, qtyInCart - 1),
                                   ),
                                   Text(formatQtyClean(qtyInCart), style: const TextStyle(fontWeight: FontWeight.bold)),
                                   IconButton(
-                                    icon: const Icon(Icons.add_circle, color: PosTheme.primary),
-                                    onPressed: atMax ? null : () => _addToCart(p, 1),
+                                    icon: const AppIcon(HugeIcons.strokeRoundedAddCircle, color: PosTheme.primary),
+                                    onPressed: atMax ? null : () => c.addToCart(p, 1),
                                   ),
                                 ],
                               )
                             else
                               FilledButton.tonal(
-                                onPressed: atMax ? null : () => _addToCart(p, 1),
+                                onPressed: atMax ? null : () => c.addToCart(p, 1),
                                 child: Text(out ? 'Out' : '+ Add'),
                               ),
                           ],
@@ -1689,17 +1725,17 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
                           crossAxisSpacing: 10,
                           childAspectRatio: ratio,
                         ),
-                    itemCount: _products.length,
+                    itemCount: c.products.length,
                     itemBuilder: (_, idx) {
-                      final p = _products[idx];
-                      final qtyInCart = _cartQtyFor(p.id);
+                      final p = c.products[idx];
+                      final qtyInCart = c.cartQtyFor(p.id);
                       final isSvc = isHosp || isServiceUnitFlutter(p.unit);
                       final out = !isSvc && p.isOutOfStock;
                       final atMax = !isSvc && (out || qtyInCart >= p.stockQty);
                       return Opacity(
                         opacity: out ? 0.52 : 1.0,
                         child: InkWell(
-                          onTap: atMax ? null : () => _addToCart(p, 1),
+                          onTap: atMax ? null : () => c.addToCart(p, 1),
                           borderRadius: BorderRadius.circular(16),
                           child: Container(
                             padding: const EdgeInsets.all(11),
@@ -1776,7 +1812,7 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
                                       ProductThumbnail(
-                                        serverUrl: widget.session.serverUrl,
+                                        serverUrl: session.serverUrl,
                                         imageUrl: p.imageUrl,
                                         size: 38,
                                         borderRadius: 9,
@@ -1797,9 +1833,9 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
                                       ),
                                     ],
                                   ),
-                                  if ((p.packSize ?? (widget.session.store?.features.hasSizeColor == true ? p.size : null)) != null)
+                                  if ((p.packSize ?? (session.store?.features.hasSizeColor == true ? p.size : null)) != null)
                                     Text(
-                                      p.packSize ?? (widget.session.store?.features.hasSizeColor == true ? p.size ?? '' : ''),
+                                      p.packSize ?? (session.store?.features.hasSizeColor == true ? p.size ?? '' : ''),
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: const TextStyle(
@@ -1858,14 +1894,14 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
                                         children: [
                                           InkWell(
                                             onTap: () =>
-                                                _setCartQty(p.id, qtyInCart - 1),
+                                                c.setCartQty(p.id, qtyInCart - 1),
                                             child: const Padding(
                                               padding: EdgeInsets.symmetric(
                                                 horizontal: 7,
                                                 vertical: 5,
                                               ),
-                                              child: Icon(
-                                                Icons.remove,
+                                              child: AppIcon(
+                                                HugeIcons.strokeRoundedRemove01,
                                                 color: Colors.white,
                                                 size: 14,
                                               ),
@@ -1880,14 +1916,14 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
                                             ),
                                           ),
                                           InkWell(
-                                            onTap: atMax ? null : () => _addToCart(p, 1),
+                                            onTap: atMax ? null : () => c.addToCart(p, 1),
                                             child: Padding(
                                               padding: const EdgeInsets.symmetric(
                                                 horizontal: 7,
                                                 vertical: 5,
                                               ),
-                                              child: Icon(
-                                                Icons.add,
+                                              child: AppIcon(
+                                                HugeIcons.strokeRoundedAdd01,
                                                 color: atMax
                                                     ? Colors.white38
                                                     : Colors.white,
@@ -1899,11 +1935,11 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
                                       ),
                                     )
                                   else ...[
-                                    if (!out && (p.allowDecimalQty || _isWeightUnit(p.unit)))
+                                    if (!out && (p.allowDecimalQty || MobileBillingScreenController.isWeightUnit(p.unit)))
                                       Padding(
                                         padding: const EdgeInsets.only(right: 4),
                                         child: InkWell(
-                                          onTap: () => _openWeightPriceSheet(p),
+                                          onTap: () => c.openWeightPriceSheet(context, p),
                                           borderRadius: BorderRadius.circular(7),
                                           child: Container(
                                             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
@@ -1957,7 +1993,7 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
         ),
 
         // Sticky Petpooja Bottom Cart Bar
-        if (_cart.isNotEmpty)
+        if (c.cart.isNotEmpty)
           Container(
             padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
             decoration: BoxDecoration(
@@ -1977,7 +2013,7 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        '$_cartItemCount Items • Est. ${formatInr(_cartGross)}',
+                        '${c.cartItemCount} Items • Est. ${formatInr(c.cartGross)}',
                         style: const TextStyle(
                           color: Colors.white,
                           fontSize: 14,
@@ -1985,15 +2021,15 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
                         ),
                       ),
                       Text(
-                        _cartNotice ?? 'Speak more, scan, or tap View & Bill',
+                        c.cartNotice ?? 'Speak more, scan, or tap View & Bill',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          color: _cartNotice != null
+                          color: c.cartNotice != null
                               ? const Color(0xFF6EE7B7)
                               : Colors.white60,
                           fontSize: 10.5,
-                          fontWeight: _cartNotice != null
+                          fontWeight: c.cartNotice != null
                               ? FontWeight.w700
                               : FontWeight.normal,
                         ),
@@ -2001,9 +2037,9 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
                     ],
                   ),
                 ),
-                if (widget.session.store?.features.enableVoiceBilling ?? true)
+                if (session.store?.features.enableVoiceBilling ?? true)
                   InkWell(
-                    onTap: _openVoiceBillingSheet,
+                    onTap: () => c.openVoiceBillingSheet(context),
                     borderRadius: BorderRadius.circular(12),
                     child: Container(
                       padding: const EdgeInsets.all(11),
@@ -2011,8 +2047,8 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
                         color: PosTheme.indigo,
                         borderRadius: BorderRadius.circular(12),
                       ),
-                      child: const Icon(
-                        Icons.mic_rounded,
+                      child: const AppIcon(
+                        HugeIcons.strokeRoundedMic01,
                         color: Colors.white,
                         size: 19,
                       ),
@@ -2031,8 +2067,8 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
                       borderRadius: BorderRadius.circular(12),
                     ),
                   ),
-                  onPressed: _openCheckoutSheet,
-                  icon: const Icon(Icons.shopping_bag_outlined, size: 18),
+                  onPressed: () => c.openCheckoutSheet(context),
+                  icon: const AppIcon(HugeIcons.strokeRoundedShoppingBag01, size: 18),
                   label: const Text(
                     'View & Bill',
                     style: TextStyle(fontWeight: FontWeight.bold),
@@ -2046,8 +2082,8 @@ class _MobileBillingScreenState extends State<MobileBillingScreen> {
   }
 }
 
-class _CheckoutSheet extends StatefulWidget {
-  const _CheckoutSheet({
+class _CheckoutSheetController extends GetxController {
+  _CheckoutSheetController({
     required this.posApi,
     required this.session,
     required this.initialCart,
@@ -2077,78 +2113,73 @@ class _CheckoutSheet extends StatefulWidget {
   final ValueChanged<List<CartLine>> onLinesSynced;
   final ValueChanged<PosInvoice> onCompleted;
 
-  @override
-  State<_CheckoutSheet> createState() => _CheckoutSheetState();
-}
+  late List<CartLine> lines;
+  final nameCtrl = TextEditingController(text: 'Walk-in Customer');
+  final phoneCtrl = TextEditingController();
+  final gstinCtrl = TextEditingController();
+  final discountCtrl = TextEditingController();
+  final notesCtrl = TextEditingController();
+  final cashCtrl = TextEditingController();
+  final upiCtrl = TextEditingController();
+  final cardCtrl = TextEditingController();
+  final creditPaidCtrl = TextEditingController();
+  final voiceBillCtrl = TextEditingController();
+  final tableCtrl = TextEditingController();
+  final couponCtrl = TextEditingController();
 
-class _CheckoutSheetState extends State<_CheckoutSheet> {
-  late List<CartLine> _lines;
-  final _nameCtrl = TextEditingController(text: 'Walk-in Customer');
-  final _phoneCtrl = TextEditingController();
-  final _gstinCtrl = TextEditingController();
-  final _discountCtrl = TextEditingController();
-  final _notesCtrl = TextEditingController();
-  final _cashCtrl = TextEditingController();
-  final _upiCtrl = TextEditingController();
-  final _cardCtrl = TextEditingController();
-  final _creditPaidCtrl = TextEditingController();
-  final _voiceBillCtrl = TextEditingController();
-  final _tableCtrl = TextEditingController();
-  final _couponCtrl = TextEditingController();
-
-  String _docType = 'TAX_INVOICE';
-  String _orderType = 'COUNTER';
-  String _discountType = 'FLAT';
-  String _paymentMode = 'CASH';
-  DateTime _creditDueDate = DateTime.now().add(const Duration(days: 7));
-  String? _appliedCouponCode;
-  double _couponDiscount = 0;
-  bool _firingKot = false;
-  bool _submitting = false;
-  bool _listeningVoice = false;
-  bool _voiceBarExpanded = false;
-  String? _voiceFeedback;
-  String? _error;
+  String docType = 'TAX_INVOICE';
+  String orderType = 'COUNTER';
+  String discountType = 'FLAT';
+  String paymentMode = 'CASH';
+  DateTime creditDueDate = DateTime.now().add(const Duration(days: 7));
+  String? appliedCouponCode;
+  double couponDiscount = 0;
+  bool firingKot = false;
+  bool submitting = false;
+  bool listeningVoice = false;
+  bool voiceBarExpanded = false;
+  String? voiceFeedback;
+  String? error;
 
   @override
-  void initState() {
-    super.initState();
-    _lines = List.of(widget.initialCart);
-    if (widget.initialCustomerName != null && widget.initialCustomerName!.isNotEmpty) {
-      _nameCtrl.text = widget.initialCustomerName!;
+  void onInit() {
+    super.onInit();
+    lines = List.of(initialCart);
+    if (initialCustomerName != null && initialCustomerName!.isNotEmpty) {
+      nameCtrl.text = initialCustomerName!;
     }
-    if (widget.initialCustomerPhone != null && widget.initialCustomerPhone!.isNotEmpty) {
-      _phoneCtrl.text = widget.initialCustomerPhone!;
+    if (initialCustomerPhone != null && initialCustomerPhone!.isNotEmpty) {
+      phoneCtrl.text = initialCustomerPhone!;
     }
-    if (widget.initialPaymentMode != null && widget.initialPaymentMode!.isNotEmpty) {
-      _paymentMode = widget.initialPaymentMode!;
+    if (initialPaymentMode != null && initialPaymentMode!.isNotEmpty) {
+      paymentMode = initialPaymentMode!;
     }
-    if (widget.initialDiscountType != null) {
-      _discountType = widget.initialDiscountType!;
+    if (initialDiscountType != null) {
+      discountType = initialDiscountType!;
     }
-    if (widget.initialDiscountValue != null && widget.initialDiscountValue! > 0) {
-      _discountCtrl.text = widget.initialDiscountValue!.toStringAsFixed(0);
+    if (initialDiscountValue != null && initialDiscountValue! > 0) {
+      discountCtrl.text = initialDiscountValue!.toStringAsFixed(0);
     }
   }
 
   @override
-  void dispose() {
-    if (_listeningVoice) {
-      widget.speech.stop();
+  void onClose() {
+    if (listeningVoice) {
+      speech.stop();
     }
-    _nameCtrl.dispose();
-    _phoneCtrl.dispose();
-    _gstinCtrl.dispose();
-    _discountCtrl.dispose();
-    _notesCtrl.dispose();
-    _cashCtrl.dispose();
-    _upiCtrl.dispose();
-    _cardCtrl.dispose();
-    _creditPaidCtrl.dispose();
-    _voiceBillCtrl.dispose();
-    _tableCtrl.dispose();
-    _couponCtrl.dispose();
-    super.dispose();
+    nameCtrl.dispose();
+    phoneCtrl.dispose();
+    gstinCtrl.dispose();
+    discountCtrl.dispose();
+    notesCtrl.dispose();
+    cashCtrl.dispose();
+    upiCtrl.dispose();
+    cardCtrl.dispose();
+    creditPaidCtrl.dispose();
+    voiceBillCtrl.dispose();
+    tableCtrl.dispose();
+    couponCtrl.dispose();
+    super.onClose();
   }
 
   ({
@@ -2159,19 +2190,19 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
     double preRoundTotal,
     double roundOff,
     double grandTotal,
-  }) get _billTotals {
-    final store = widget.session.store;
+  }) get billTotals {
+    final store = session.store;
     final gstEnabled = store?.gstEnabled ?? true;
     final taxInclusive = store?.taxInclusive ?? true;
-    final raw = _rawNetSum;
-    final disc = _discountAmount;
+    final raw = rawNetSum;
+    final disc = discountAmount;
     final ratio = raw > 0 ? ((raw - disc) / raw) : 1.0;
 
     double totalTax = 0;
     double totalTaxable = 0;
     double preRound = 0;
 
-    for (final l in _lines) {
+    for (final l in lines) {
       final afterDisc = l.lineNet * ratio;
       final rate = gstEnabled ? l.product.gstRate : 0.0;
       if (rate > 0) {
@@ -2205,51 +2236,51 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
     );
   }
 
-  double get _grandTotal => _billTotals.grandTotal;
+  double get grandTotal => billTotals.grandTotal;
 
-  void _applyGstToAllOrTarget({
+  void applyGstToAllOrTarget({
     required double gstRate,
     required bool mergeAdd,
     String? targetName,
   }) {
-    setState(() {
-      if (targetName == null || targetName.trim().isEmpty) {
-        for (var i = 0; i < _lines.length; i++) {
-          final l = _lines[i];
-          final next = mergeAdd
-              ? (l.product.gstRate + gstRate).clamp(0.0, 28.0)
-              : gstRate.clamp(0.0, 28.0);
-          _lines[i] = CartLine(
-            product: l.product.copyWith(gstRate: next),
-            qty: l.qty,
-            discountPct: l.discountPct,
-          );
-        }
-      } else {
-        final idx = _lines.indexWhere(
-          (l) => VoiceBillingParser.phoneticMatch(l.product.name, targetName),
+    if (targetName == null || targetName.trim().isEmpty) {
+      for (var i = 0; i < lines.length; i++) {
+        final l = lines[i];
+        final next = mergeAdd
+            ? (l.product.gstRate + gstRate).clamp(0.0, 28.0)
+            : gstRate.clamp(0.0, 28.0);
+        lines[i] = CartLine(
+          product: l.product.copyWith(gstRate: next),
+          qty: l.qty,
+          discountPct: l.discountPct,
         );
-        final i = idx >= 0 ? idx : 0;
-        if (i < _lines.length) {
-          final l = _lines[i];
-          final next = mergeAdd
-              ? (l.product.gstRate + gstRate).clamp(0.0, 28.0)
-              : gstRate.clamp(0.0, 28.0);
-          _lines[i] = CartLine(
-            product: l.product.copyWith(gstRate: next),
-            qty: l.qty,
-            discountPct: l.discountPct,
-          );
-        }
       }
-      widget.onLinesSynced(List.of(_lines));
-    });
+    } else {
+      final idx = lines.indexWhere(
+        (l) => VoiceBillingParser.phoneticMatch(l.product.name, targetName),
+      );
+      final i = idx >= 0 ? idx : 0;
+      if (i < lines.length) {
+        final l = lines[i];
+        final next = mergeAdd
+            ? (l.product.gstRate + gstRate).clamp(0.0, 28.0)
+            : gstRate.clamp(0.0, 28.0);
+        lines[i] = CartLine(
+          product: l.product.copyWith(gstRate: next),
+          qty: l.qty,
+          discountPct: l.discountPct,
+        );
+      }
+    }
+    onLinesSynced(List.of(lines));
+    update();
   }
 
-  void _applyVoiceInBill(String transcript) {
-    final parsed = VoiceBillingParser.parse(transcript, widget.catalogProducts);
+  void applyVoiceInBill(String transcript) {
+    final parsed = VoiceBillingParser.parse(transcript, catalogProducts);
     if (parsed.actions.isEmpty) {
-      setState(() => _voiceFeedback = 'Could not understand "$transcript"');
+      voiceFeedback = 'Could not understand "$transcript"';
+      update();
       return;
     }
 
@@ -2257,207 +2288,216 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
     HapticFeedback.mediumImpact();
     final msgs = <String>[];
 
-    setState(() {
-      for (final act in parsed.actions) {
-        switch (act.type) {
-          case VoiceActionType.setGst:
-            final spokenGst = act.gstRate ?? 5;
-            // Inside View & Bill: merge into existing GST unless user explicitly said set/sirf/only/hatao
-            final merge = act.isAdditiveGst;
-            if (act.itemName == null || act.itemName!.trim().isEmpty) {
-              for (var i = 0; i < _lines.length; i++) {
-                final l = _lines[i];
-                final next = merge
-                    ? (l.product.gstRate + spokenGst).clamp(0.0, 28.0)
-                    : spokenGst.clamp(0.0, 28.0);
-                _lines[i] = CartLine(
-                  product: l.product.copyWith(gstRate: next),
-                  qty: l.qty,
-                  discountPct: l.discountPct,
-                );
-              }
-              msgs.add(
-                merge
-                    ? 'Merged +${spokenGst.toInt()}% GST into all items'
-                    : 'Set GST ${spokenGst.toInt()}% on all items',
-              );
-            } else {
-              final idx = _lines.indexWhere(
-                (l) => VoiceBillingParser.phoneticMatch(l.product.name, act.itemName!),
-              );
-              if (idx >= 0) {
-                final l = _lines[idx];
-                final next = merge
-                    ? (l.product.gstRate + spokenGst).clamp(0.0, 28.0)
-                    : spokenGst.clamp(0.0, 28.0);
-                _lines[idx] = CartLine(
-                  product: l.product.copyWith(gstRate: next),
-                  qty: l.qty,
-                  discountPct: l.discountPct,
-                );
-                msgs.add('${l.product.name}: GST ${next.toInt()}%');
-              } else {
-                msgs.add('"${act.itemName}" not in bill');
-              }
-            }
-            break;
-          case VoiceActionType.addItem:
-            if (act.product != null) {
-              final p = act.product!;
-              final qty = act.qty ?? 1;
-              final exIdx = _lines.indexWhere((l) => l.product.id == p.id);
-              if (exIdx >= 0) {
-                final nextQty = (_lines[exIdx].qty + qty).clamp(0.0, p.stockQty);
-                final nextGst = act.gstRate != null && act.gstRate != p.gstRate
-                    ? (_lines[exIdx].product.gstRate + act.gstRate!).clamp(0.0, 28.0)
-                    : _lines[exIdx].product.gstRate;
-                _lines[exIdx] = CartLine(
-                  product: _lines[exIdx].product.copyWith(gstRate: nextGst),
-                  qty: nextQty,
-                  discountPct: _lines[exIdx].discountPct,
-                );
-              } else if (p.stockQty > 0) {
-                final prodWithGst = (act.gstRate != null && act.gstRate != p.gstRate)
-                    ? p.copyWith(gstRate: (p.gstRate + act.gstRate!).clamp(0.0, 28.0))
-                    : p;
-                _lines.add(CartLine(product: prodWithGst, qty: qty.clamp(0.0, p.stockQty)));
-              }
-              msgs.add('+ ${p.name}');
-            } else {
-              msgs.add(
-                act.suggestions.isNotEmpty
-                    ? 'Did you mean ${act.suggestions.first.name}?'
-                    : 'Product "${act.itemName}" not found',
+    for (final act in parsed.actions) {
+      switch (act.type) {
+        case VoiceActionType.setGst:
+          final spokenGst = act.gstRate ?? 5;
+          // Inside View & Bill: merge into existing GST unless user explicitly said set/sirf/only/hatao
+          final merge = act.isAdditiveGst;
+          if (act.itemName == null || act.itemName!.trim().isEmpty) {
+            for (var i = 0; i < lines.length; i++) {
+              final l = lines[i];
+              final next = merge
+                  ? (l.product.gstRate + spokenGst).clamp(0.0, 28.0)
+                  : spokenGst.clamp(0.0, 28.0);
+              lines[i] = CartLine(
+                product: l.product.copyWith(gstRate: next),
+                qty: l.qty,
+                discountPct: l.discountPct,
               );
             }
-            break;
-          case VoiceActionType.setDiscount:
-            _discountType = act.discountType ?? 'FLAT';
-            _discountCtrl.text = (act.discountValue ?? 0).toStringAsFixed(0);
-            msgs.add('Discount ${_discountCtrl.text}${_discountType == "PERCENT" ? "%" : "₹"}');
-            break;
-          case VoiceActionType.setPayment:
-            _paymentMode = act.paymentMode ?? _paymentMode;
-            msgs.add('Pay: $_paymentMode');
-            break;
-          case VoiceActionType.setCustomer:
-            if (act.customerName != null) _nameCtrl.text = act.customerName!;
-            if (act.customerPhone != null) _phoneCtrl.text = act.customerPhone!;
-            msgs.add('Customer updated');
-            break;
-          case VoiceActionType.removeItem:
-            final t = (act.itemName ?? '').trim();
-            _lines.removeWhere((l) => VoiceBillingParser.phoneticMatch(l.product.name, t));
-            msgs.add('Removed $t');
-            break;
-          case VoiceActionType.clearBill:
-            break;
-        }
+            msgs.add(
+              merge
+                  ? 'Merged +${spokenGst.toInt()}% GST into all items'
+                  : 'Set GST ${spokenGst.toInt()}% on all items',
+            );
+          } else {
+            final idx = lines.indexWhere(
+              (l) => VoiceBillingParser.phoneticMatch(l.product.name, act.itemName!),
+            );
+            if (idx >= 0) {
+              final l = lines[idx];
+              final next = merge
+                  ? (l.product.gstRate + spokenGst).clamp(0.0, 28.0)
+                  : spokenGst.clamp(0.0, 28.0);
+              lines[idx] = CartLine(
+                product: l.product.copyWith(gstRate: next),
+                qty: l.qty,
+                discountPct: l.discountPct,
+              );
+              msgs.add('${l.product.name}: GST ${next.toInt()}%');
+            } else {
+              msgs.add('"${act.itemName}" not in bill');
+            }
+          }
+          break;
+        case VoiceActionType.addItem:
+          if (act.product != null) {
+            final p = act.product!;
+            final qty = act.qty ?? 1;
+            final exIdx = lines.indexWhere((l) => l.product.id == p.id);
+            if (exIdx >= 0) {
+              final nextQty = (lines[exIdx].qty + qty).clamp(0.0, p.stockQty);
+              final nextGst = act.gstRate != null && act.gstRate != p.gstRate
+                  ? (lines[exIdx].product.gstRate + act.gstRate!).clamp(0.0, 28.0)
+                  : lines[exIdx].product.gstRate;
+              lines[exIdx] = CartLine(
+                product: lines[exIdx].product.copyWith(gstRate: nextGst),
+                qty: nextQty,
+                discountPct: lines[exIdx].discountPct,
+              );
+            } else if (p.stockQty > 0) {
+              final prodWithGst = (act.gstRate != null && act.gstRate != p.gstRate)
+                  ? p.copyWith(gstRate: (p.gstRate + act.gstRate!).clamp(0.0, 28.0))
+                  : p;
+              lines.add(CartLine(product: prodWithGst, qty: qty.clamp(0.0, p.stockQty)));
+            }
+            msgs.add('+ ${p.name}');
+          } else {
+            msgs.add(
+              act.suggestions.isNotEmpty
+                  ? 'Did you mean ${act.suggestions.first.name}?'
+                  : 'Product "${act.itemName}" not found',
+            );
+          }
+          break;
+        case VoiceActionType.setDiscount:
+          discountType = act.discountType ?? 'FLAT';
+          discountCtrl.text = (act.discountValue ?? 0).toStringAsFixed(0);
+          msgs.add('Discount ${discountCtrl.text}${discountType == "PERCENT" ? "%" : "₹"}');
+          break;
+        case VoiceActionType.setPayment:
+          paymentMode = act.paymentMode ?? paymentMode;
+          msgs.add('Pay: $paymentMode');
+          break;
+        case VoiceActionType.setCustomer:
+          if (act.customerName != null) nameCtrl.text = act.customerName!;
+          if (act.customerPhone != null) phoneCtrl.text = act.customerPhone!;
+          msgs.add('Customer updated');
+          break;
+        case VoiceActionType.removeItem:
+          final t = (act.itemName ?? '').trim();
+          lines.removeWhere((l) => VoiceBillingParser.phoneticMatch(l.product.name, t));
+          msgs.add('Removed $t');
+          break;
+        case VoiceActionType.clearBill:
+          break;
       }
-      widget.onLinesSynced(List.of(_lines));
-      _voiceFeedback = msgs.join(' · ');
-    });
+    }
+    onLinesSynced(List.of(lines));
+    voiceFeedback = msgs.join(' · ');
+    update();
   }
 
-  Future<void> _toggleVoiceInBill() async {
-    if (_listeningVoice) {
-      await widget.speech.stop();
+  Future<void> toggleVoiceInBill() async {
+    if (listeningVoice) {
+      await speech.stop();
       SystemSound.play(SystemSoundType.click);
-      if (mounted) setState(() => _listeningVoice = false);
+      if (!isClosed) {
+        listeningVoice = false;
+        update();
+      }
       return;
     }
 
-    setState(() {
-      _voiceBarExpanded = true;
-      _voiceFeedback = 'Listening... Say "5% gst add karo" or "colgate me 12% gst"';
-    });
+    voiceBarExpanded = true;
+    voiceFeedback = 'Listening... Say "5% gst add karo" or "colgate me 12% gst"';
+    update();
 
-    final ready = await widget.speech.initialize(
+    final ready = await speech.initialize(
       onStatus: (st) {
-        if ((st == 'done' || st == 'notListening') && mounted) {
-          setState(() => _listeningVoice = false);
+        if ((st == 'done' || st == 'notListening') && !isClosed) {
+          listeningVoice = false;
+          update();
         }
       },
       onError: (_) {
-        if (mounted) setState(() => _listeningVoice = false);
+        if (!isClosed) {
+          listeningVoice = false;
+          update();
+        }
       },
     );
 
     if (!ready) {
-      if (mounted) {
-        setState(() {
-          _listeningVoice = false;
-          _voiceFeedback = 'Mic unavailable — type GST or item command below';
-        });
+      if (!isClosed) {
+        listeningVoice = false;
+        voiceFeedback = 'Mic unavailable — type GST or item command below';
+        update();
       }
       return;
     }
 
     SystemSound.play(SystemSoundType.click);
     HapticFeedback.mediumImpact();
-    if (mounted) setState(() => _listeningVoice = true);
-    await widget.speech.listen(
+    if (!isClosed) {
+      listeningVoice = true;
+      update();
+    }
+    await speech.listen(
       listenOptions: SpeechListenOptions(partialResults: true),
       onResult: (res) {
-        if (!mounted) return;
-        setState(() => _voiceBillCtrl.text = res.recognizedWords);
+        if (isClosed) return;
+        voiceBillCtrl.text = res.recognizedWords;
+        update();
         if (res.finalResult && res.recognizedWords.trim().isNotEmpty) {
-          setState(() => _listeningVoice = false);
-          _applyVoiceInBill(res.recognizedWords.trim());
+          listeningVoice = false;
+          update();
+          applyVoiceInBill(res.recognizedWords.trim());
         }
       },
     );
   }
 
-  double get _rawNetSum => _lines.fold(0, (s, l) => s + l.lineNet);
+  double get rawNetSum => lines.fold(0, (s, l) => s + l.lineNet);
 
-  double get _discountAmount {
-    final val = double.tryParse(_discountCtrl.text.trim()) ?? 0;
+  double get discountAmount {
+    final val = double.tryParse(discountCtrl.text.trim()) ?? 0;
     final manual = val <= 0
         ? 0.0
-        : _discountType == 'PERCENT'
-        ? (_rawNetSum * (val.clamp(0, 100) / 100))
-        : val.clamp(0, _rawNetSum);
-    return (manual + _couponDiscount).clamp(0, _rawNetSum);
+        : discountType == 'PERCENT'
+        ? (rawNetSum * (val.clamp(0, 100) / 100))
+        : val.clamp(0, rawNetSum);
+    return (manual + couponDiscount).clamp(0, rawNetSum);
   }
 
-  Future<void> _applyCoupon() async {
-    final code = _couponCtrl.text.trim().toUpperCase();
+  Future<void> applyCoupon() async {
+    final code = couponCtrl.text.trim().toUpperCase();
     if (code.isEmpty) return;
-    setState(() => _error = null);
+    error = null;
+    update();
     try {
-      final disc = await widget.posApi.validateCoupon(
-        widget.session,
+      final disc = await posApi.validateCoupon(
+        session,
         code: code,
-        subtotal: _rawNetSum,
+        subtotal: rawNetSum,
       );
-      if (!mounted) return;
-      setState(() {
-        _appliedCouponCode = code;
-        _couponDiscount = disc;
-      });
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Coupon $code applied (-${formatInr(disc)})')),
-      );
+      if (isClosed) return;
+      appliedCouponCode = code;
+      couponDiscount = disc;
+      update();
+      AppToast.show('Coupon $code applied (-${formatInr(disc)})');
     } on PosApiException catch (e) {
-      if (mounted) setState(() => _error = e.message);
+      if (!isClosed) {
+        error = e.message;
+        update();
+      }
     }
   }
 
-  Future<void> _fireKot() async {
-    if (_lines.isEmpty || _firingKot) return;
-    setState(() {
-      _firingKot = true;
-      _error = null;
-    });
+  Future<void> fireKot() async {
+    if (lines.isEmpty || firingKot) return;
+    firingKot = true;
+    error = null;
+    update();
     try {
-      final kot = await widget.posApi.fireKot(widget.session, {
-        'channel': _orderType == 'COUNTER' ? 'DINE_IN' : _orderType,
-        if (_tableCtrl.text.trim().isNotEmpty) 'tableName': _tableCtrl.text.trim(),
+      final kot = await posApi.fireKot(session, {
+        'channel': orderType == 'COUNTER' ? 'DINE_IN' : orderType,
+        if (tableCtrl.text.trim().isNotEmpty) 'tableName': tableCtrl.text.trim(),
         'customerName':
-            _nameCtrl.text.trim().isEmpty ? 'Walk-in' : _nameCtrl.text.trim(),
-        if (_phoneCtrl.text.trim().isNotEmpty) 'customerPhone': _phoneCtrl.text.trim(),
-        'items': _lines
+            nameCtrl.text.trim().isEmpty ? 'Walk-in' : nameCtrl.text.trim(),
+        if (phoneCtrl.text.trim().isNotEmpty) 'customerPhone': phoneCtrl.text.trim(),
+        'items': lines
             .map(
               (l) => {
                 'productId': l.product.id,
@@ -2471,56 +2511,58 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
             )
             .toList(),
       });
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('KOT ${kot.kotNo} sent to Kitchen Display ✓')),
-      );
+      if (isClosed) return;
+      AppToast.show('KOT ${kot.kotNo} sent to Kitchen Display ✓');
     } on PosApiException catch (e) {
-      if (mounted) setState(() => _error = e.message);
+      if (!isClosed) {
+        error = e.message;
+        update();
+      }
     } finally {
-      if (mounted) setState(() => _firingKot = false);
+      if (!isClosed) {
+        firingKot = false;
+        update();
+      }
     }
   }
 
-  Future<void> _submitBill() async {
-    if (_lines.isEmpty || _submitting) return;
-    if (_paymentMode == 'CREDIT' && _phoneCtrl.text.trim().isEmpty) {
-      setState(
-        () => _error = 'Customer mobile number is required for Credit (Udhaar).',
-      );
+  Future<void> submitBill(BuildContext context) async {
+    if (lines.isEmpty || submitting) return;
+    if (paymentMode == 'CREDIT' && phoneCtrl.text.trim().isEmpty) {
+      error = 'Customer mobile number is required for Credit (Udhaar).';
+      update();
       return;
     }
 
-    setState(() {
-      _submitting = true;
-      _error = null;
-    });
+    submitting = true;
+    error = null;
+    update();
 
     try {
-      final inv = await widget.posApi.createInvoice(
-        widget.session,
+      final inv = await posApi.createInvoice(
+        session,
         {
-          'docType': _docType,
-          'orderType': _orderType,
-          if (_tableCtrl.text.trim().isNotEmpty)
-            'tableName': _tableCtrl.text.trim(),
-          if (_appliedCouponCode != null) 'couponCode': _appliedCouponCode,
+          'docType': docType,
+          'orderType': orderType,
+          if (tableCtrl.text.trim().isNotEmpty)
+            'tableName': tableCtrl.text.trim(),
+          if (appliedCouponCode != null) 'couponCode': appliedCouponCode,
           'customerName':
-              _nameCtrl.text.trim().isEmpty ? 'Walk-in Customer' : _nameCtrl.text.trim(),
-          'customerPhone': _phoneCtrl.text.trim().isEmpty ? null : _phoneCtrl.text.trim(),
-          'customerGstin': _gstinCtrl.text.trim().isEmpty ? null : _gstinCtrl.text.trim().toUpperCase(),
-          'notes': _notesCtrl.text.trim().isEmpty ? null : _notesCtrl.text.trim(),
-          'discountType': _discountType,
-          'discountValue': double.tryParse(_discountCtrl.text.trim()) ?? 0,
-          'paymentMode': _paymentMode,
-          if (_paymentMode == 'CREDIT') ...{
-            'paidAmount': double.tryParse(_creditPaidCtrl.text.trim()) ?? 0,
-            'dueDate': '${_creditDueDate.year.toString().padLeft(4, '0')}-${_creditDueDate.month.toString().padLeft(2, '0')}-${_creditDueDate.day.toString().padLeft(2, '0')}',
+              nameCtrl.text.trim().isEmpty ? 'Walk-in Customer' : nameCtrl.text.trim(),
+          'customerPhone': phoneCtrl.text.trim().isEmpty ? null : phoneCtrl.text.trim(),
+          'customerGstin': gstinCtrl.text.trim().isEmpty ? null : gstinCtrl.text.trim().toUpperCase(),
+          'notes': notesCtrl.text.trim().isEmpty ? null : notesCtrl.text.trim(),
+          'discountType': discountType,
+          'discountValue': double.tryParse(discountCtrl.text.trim()) ?? 0,
+          'paymentMode': paymentMode,
+          if (paymentMode == 'CREDIT') ...{
+            'paidAmount': double.tryParse(creditPaidCtrl.text.trim()) ?? 0,
+            'dueDate': '${creditDueDate.year.toString().padLeft(4, '0')}-${creditDueDate.month.toString().padLeft(2, '0')}-${creditDueDate.day.toString().padLeft(2, '0')}',
           },
-          'cashPaid': double.tryParse(_cashCtrl.text.trim()) ?? 0,
-          'upiPaid': double.tryParse(_upiCtrl.text.trim()) ?? 0,
-          'cardPaid': double.tryParse(_cardCtrl.text.trim()) ?? 0,
-          'items': _lines
+          'cashPaid': double.tryParse(cashCtrl.text.trim()) ?? 0,
+          'upiPaid': double.tryParse(upiCtrl.text.trim()) ?? 0,
+          'cardPaid': double.tryParse(cardCtrl.text.trim()) ?? 0,
+          'items': lines
               .map(
                 (l) => {
                   'productId': l.product.id,
@@ -2534,21 +2576,30 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
               )
               .toList(),
         },
-        cartItems: _lines,
+        cartItems: lines,
       );
-      if (!mounted) return;
+      if (!context.mounted) return;
       Navigator.of(context).pop();
-      widget.onCompleted(inv);
+      onCompleted(inv);
     } on PosApiException catch (e) {
-      if (mounted) setState(() => _error = e.message);
+      if (!isClosed) {
+        error = e.message;
+        update();
+      }
     } catch (_) {
-      if (mounted) setState(() => _error = 'Failed to generate bill.');
+      if (!isClosed) {
+        error = 'Failed to generate bill.';
+        update();
+      }
     } finally {
-      if (mounted) setState(() => _submitting = false);
+      if (!isClosed) {
+        submitting = false;
+        update();
+      }
     }
   }
 
-  Future<void> _editLineSheet(CartLine line) async {
+  Future<void> editLineSheet(BuildContext context, CartLine line) async {
     final qtyCtrl = TextEditingController(text: formatQtyClean(line.qty));
     final priceCtrl = TextEditingController(text: line.product.sellingPrice.toStringAsFixed(0));
     final gstCtrl = TextEditingController(
@@ -2559,7 +2610,7 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
       context,
       title: line.product.name,
       subtitle: 'Edit exact weight/qty, rate ₹ or custom GST %',
-      icon: Icons.edit_rounded,
+      icon: HugeIcons.strokeRoundedEdit02,
       bodyBuilder: (ctx, _) => Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -2598,13 +2649,12 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
             style: OutlinedButton.styleFrom(foregroundColor: PosTheme.danger),
             onPressed: () {
               Navigator.pop(ctx, false);
-              setState(() {
-                _lines.removeWhere((x) => x.product.id == line.product.id);
-                widget.onLinesSynced(List.of(_lines));
-              });
-              if (_lines.isEmpty) Navigator.of(context).pop();
+              lines.removeWhere((x) => x.product.id == line.product.id);
+              onLinesSynced(List.of(lines));
+              update();
+              if (lines.isEmpty && context.mounted) Navigator.of(context).pop();
             },
-            icon: const Icon(Icons.delete_outline_rounded, size: 18),
+            icon: const AppIcon(HugeIcons.strokeRoundedDelete02, size: 18),
             label: const Text('Remove'),
           ),
           const SizedBox(width: 10),
@@ -2623,19 +2673,50 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
         .clamp(0.001, line.product.stockQty);
     final nextPrice = double.tryParse(priceCtrl.text.trim()) ?? line.effectivePrice;
     final nextGst = (double.tryParse(gstCtrl.text.trim()) ?? line.product.gstRate).clamp(0.0, 28.0);
-    setState(() {
-      final i = _lines.indexWhere((x) => x.product.id == line.product.id);
-      if (i >= 0) {
-        _lines[i] = CartLine(
-          product: line.product.copyWith(sellingPrice: nextPrice, gstRate: nextGst),
-          qty: double.parse(nextQty.toStringAsFixed(3)),
-          discountPct: line.discountPct,
-          customPrice: nextPrice,
-        );
-        widget.onLinesSynced(List.of(_lines));
-      }
-    });
+    final i = lines.indexWhere((x) => x.product.id == line.product.id);
+    if (i >= 0) {
+      lines[i] = CartLine(
+        product: line.product.copyWith(sellingPrice: nextPrice, gstRate: nextGst),
+        qty: double.parse(nextQty.toStringAsFixed(3)),
+        discountPct: line.discountPct,
+        customPrice: nextPrice,
+      );
+      onLinesSynced(List.of(lines));
+      update();
+    }
   }
+}
+
+class _CheckoutSheet extends StatelessWidget {
+  const _CheckoutSheet({
+    required this.posApi,
+    required this.session,
+    required this.initialCart,
+    required this.catalogProducts,
+    required this.speech,
+    this.initialCustomerName,
+    this.initialCustomerPhone,
+    this.initialPaymentMode,
+    this.initialDiscountType,
+    this.initialDiscountValue,
+    required this.onQtyChanged,
+    required this.onLinesSynced,
+    required this.onCompleted,
+  });
+
+  final PosApi posApi;
+  final UserSession session;
+  final List<CartLine> initialCart;
+  final List<PosProduct> catalogProducts;
+  final SpeechToText speech;
+  final String? initialCustomerName;
+  final String? initialCustomerPhone;
+  final String? initialPaymentMode;
+  final String? initialDiscountType;
+  final double? initialDiscountValue;
+  final void Function(String productId, double qty) onQtyChanged;
+  final ValueChanged<List<CartLine>> onLinesSynced;
+  final ValueChanged<PosInvoice> onCompleted;
 
   Widget _billRow(String label, String value, {Color? valueColor}) {
     return Padding(
@@ -2665,13 +2746,35 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final store = widget.session.store;
+    return GetBuilder<_CheckoutSheetController>(
+      global: false,
+      init: _CheckoutSheetController(
+        posApi: posApi,
+        session: session,
+        initialCart: initialCart,
+        catalogProducts: catalogProducts,
+        speech: speech,
+        initialCustomerName: initialCustomerName,
+        initialCustomerPhone: initialCustomerPhone,
+        initialPaymentMode: initialPaymentMode,
+        initialDiscountType: initialDiscountType,
+        initialDiscountValue: initialDiscountValue,
+        onQtyChanged: onQtyChanged,
+        onLinesSynced: onLinesSynced,
+        onCompleted: onCompleted,
+      ),
+      builder: (c) => _buildContent(context, c),
+    );
+  }
+
+  Widget _buildContent(BuildContext context, _CheckoutSheetController c) {
+    final store = session.store;
     final upiId = (store?.upiId ?? '').trim();
     final upiUri = upiId.isNotEmpty
         ? buildUpiLink(
             upiId: upiId,
             upiName: store?.upiName ?? store?.name ?? 'Store Payment',
-            amount: _grandTotal,
+            amount: c.grandTotal,
             invoiceNo: 'POS-${DateTime.now().millisecondsSinceEpoch % 10000}',
           )
         : '';
@@ -2696,14 +2799,14 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
                 ),
                 child: Row(
                   children: [
-                    const Icon(
-                      Icons.receipt_rounded,
+                    const AppIcon(
+                      HugeIcons.strokeRoundedInvoice02,
                       color: Color(0xFF34D399),
                     ),
                     const SizedBox(width: 10),
                     Expanded(
                       child: Text(
-                        'View & Bill (${_lines.length} Items • ${formatInr(_grandTotal)})',
+                        'View & Bill (${c.lines.length} Items • ${formatInr(c.grandTotal)})',
                         style: const TextStyle(
                           color: Colors.white,
                           fontSize: 15,
@@ -2713,13 +2816,13 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
                     ),
                     IconButton(
                       tooltip: 'Voice GST / Item Command',
-                      onPressed: _toggleVoiceInBill,
+                      onPressed: c.toggleVoiceInBill,
                       icon: CircleAvatar(
                         radius: 15,
                         backgroundColor:
-                            _listeningVoice ? PosTheme.danger : PosTheme.indigo,
-                        child: Icon(
-                          _listeningVoice ? Icons.stop_rounded : Icons.mic_rounded,
+                            c.listeningVoice ? PosTheme.danger : PosTheme.indigo,
+                        child: AppIcon(
+                          c.listeningVoice ? HugeIcons.strokeRoundedStop : HugeIcons.strokeRoundedMic01,
                           color: Colors.white,
                           size: 17,
                         ),
@@ -2727,14 +2830,14 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
                     ),
                     IconButton(
                       onPressed: () => Navigator.of(context).pop(),
-                      icon: const Icon(Icons.close, color: Colors.white70),
+                      icon: const AppIcon(HugeIcons.strokeRoundedCancel01, color: Colors.white70),
                     ),
                   ],
                 ),
               ),
-              if (_voiceBarExpanded)
+              if (c.voiceBarExpanded)
                 Container(
-                  color: _listeningVoice
+                  color: c.listeningVoice
                       ? const Color(0xFFFFF1F2)
                       : const Color(0xFFEEF2FF),
                   padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
@@ -2745,43 +2848,43 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
                         children: [
                           Expanded(
                             child: TextField(
-                              controller: _voiceBillCtrl,
+                              controller: c.voiceBillCtrl,
                               decoration: InputDecoration(
                                 isDense: true,
                                 filled: true,
                                 fillColor: Colors.white,
                                 hintText: 'Speak or type: "5% gst add karo" or "12% gst"',
                                 suffixIcon: IconButton(
-                                  icon: const Icon(Icons.send_rounded, color: PosTheme.indigo),
+                                  icon: const AppIcon(HugeIcons.strokeRoundedSent, color: PosTheme.indigo),
                                   onPressed: () {
-                                    final t = _voiceBillCtrl.text.trim();
-                                    if (t.isNotEmpty) _applyVoiceInBill(t);
+                                    final t = c.voiceBillCtrl.text.trim();
+                                    if (t.isNotEmpty) c.applyVoiceInBill(t);
                                   },
                                 ),
                               ),
                               onSubmitted: (v) {
-                                if (v.trim().isNotEmpty) _applyVoiceInBill(v.trim());
+                                if (v.trim().isNotEmpty) c.applyVoiceInBill(v.trim());
                               },
                             ),
                           ),
                           const SizedBox(width: 6),
                           IconButton(
-                            icon: Icon(
-                              _listeningVoice ? Icons.stop_circle : Icons.mic_rounded,
-                              color: _listeningVoice ? PosTheme.danger : PosTheme.indigo,
+                            icon: AppIcon(
+                              c.listeningVoice ? HugeIcons.strokeRoundedStopCircle : HugeIcons.strokeRoundedMic01,
+                              color: c.listeningVoice ? PosTheme.danger : PosTheme.indigo,
                             ),
-                            onPressed: _toggleVoiceInBill,
+                            onPressed: c.toggleVoiceInBill,
                           ),
                         ],
                       ),
-                      if (_voiceFeedback != null) ...[
+                      if (c.voiceFeedback != null) ...[
                         const SizedBox(height: 4),
                         Text(
-                          _voiceFeedback!,
+                          c.voiceFeedback!,
                           style: TextStyle(
                             fontSize: 11.5,
                             fontWeight: FontWeight.w700,
-                            color: _listeningVoice ? PosTheme.dangerDark : PosTheme.indigo,
+                            color: c.listeningVoice ? PosTheme.dangerDark : PosTheme.indigo,
                           ),
                         ),
                       ],
@@ -2801,21 +2904,21 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
                         child: Row(
                           children: [
                             ActionChip(
-                              avatar: Icon(
-                                _listeningVoice ? Icons.stop_rounded : Icons.mic_rounded,
+                              avatar: AppIcon(
+                                c.listeningVoice ? HugeIcons.strokeRoundedStop : HugeIcons.strokeRoundedMic01,
                                 size: 16,
                                 color: Colors.white,
                               ),
-                              backgroundColor: _listeningVoice ? PosTheme.danger : PosTheme.indigo,
+                              backgroundColor: c.listeningVoice ? PosTheme.danger : PosTheme.indigo,
                               label: Text(
-                                _listeningVoice ? 'Listening...' : 'Voice GST / Edit',
+                                c.listeningVoice ? 'Listening...' : 'Voice GST / Edit',
                                 style: const TextStyle(
                                   fontSize: 11.5,
                                   fontWeight: FontWeight.bold,
                                   color: Colors.white,
                                 ),
                               ),
-                              onPressed: _toggleVoiceInBill,
+                              onPressed: c.toggleVoiceInBill,
                             ),
                             const SizedBox(width: 6),
                             ActionChip(
@@ -2826,8 +2929,9 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
                                 style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: PosTheme.primaryDark),
                               ),
                               onPressed: () {
-                                _applyGstToAllOrTarget(gstRate: 5, mergeAdd: true);
-                                setState(() => _voiceFeedback = 'Merged +5% GST across bill items');
+                                c.applyGstToAllOrTarget(gstRate: 5, mergeAdd: true);
+                                c.voiceFeedback = 'Merged +5% GST across bill items';
+                                c.update();
                               },
                             ),
                             const SizedBox(width: 6),
@@ -2838,7 +2942,7 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
                                   'All ${slab.toInt()}%',
                                   style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
                                 ),
-                                onPressed: () => _applyGstToAllOrTarget(gstRate: slab, mergeAdd: false),
+                                onPressed: () => c.applyGstToAllOrTarget(gstRate: slab, mergeAdd: false),
                               ),
                               const SizedBox(width: 5),
                             ],
@@ -2852,11 +2956,14 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
                       padding: const EdgeInsets.only(bottom: 10),
                       child: SegmentedButton<String>(
                         segments: const [
-                          ButtonSegment(value: 'TAX_INVOICE', label: Text('Tax Invoice (Stock -)'), icon: Icon(Icons.receipt_long_rounded, size: 16)),
-                          ButtonSegment(value: 'ESTIMATE', label: Text('Estimate / Quote'), icon: Icon(Icons.description_outlined, size: 16)),
+                          ButtonSegment(value: 'TAX_INVOICE', label: Text('Tax Invoice (Stock -)'), icon: AppIcon(HugeIcons.strokeRoundedReceiptDollar, size: 16)),
+                          ButtonSegment(value: 'ESTIMATE', label: Text('Estimate / Quote'), icon: AppIcon(HugeIcons.strokeRoundedFile01, size: 16)),
                         ],
-                        selected: {_docType},
-                        onSelectionChanged: (s) => setState(() => _docType = s.first),
+                        selected: {c.docType},
+                        onSelectionChanged: (s) {
+                          c.docType = s.first;
+                          c.update();
+                        },
                       ),
                     ),
 
@@ -2868,11 +2975,11 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
                         border: Border.all(color: PosTheme.border),
                       ),
                       child: Column(
-                        children: _lines.map((l) {
+                        children: c.lines.map((l) {
                           return ListTile(
                             dense: true,
                             leading: ProductThumbnail(
-                              serverUrl: widget.session.serverUrl,
+                              serverUrl: session.serverUrl,
                               imageUrl: l.product.imageUrl,
                               size: 38,
                               borderRadius: 9,
@@ -2884,10 +2991,13 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
                                 fontSize: 13,
                               ),
                             ),
-                            subtitle: Row(
+                            subtitle: Wrap(
+                              spacing: 6,
+                              runSpacing: 2,
+                              crossAxisAlignment: WrapCrossAlignment.center,
                               children: [
                                 InkWell(
-                                  onTap: () => _editLineSheet(l),
+                                  onTap: () => c.editLineSheet(context, l),
                                   child: Text(
                                     '${formatInr(l.product.sellingPrice)} × ${formatQtyClean(l.qty)} ${l.product.unit} ✎',
                                     style: const TextStyle(
@@ -2896,23 +3006,21 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
                                     ),
                                   ),
                                 ),
-                                const SizedBox(width: 6),
                                 InkWell(
                                   onTap: () {
                                     const slabs = [0.0, 5.0, 12.0, 18.0, 28.0];
                                     final idx = slabs.indexOf(l.product.gstRate);
                                     final nextRate = slabs[(idx < 0 ? 0 : idx + 1) % slabs.length];
-                                    setState(() {
-                                      final i = _lines.indexWhere((x) => x.product.id == l.product.id);
-                                      if (i >= 0) {
-                                        _lines[i] = CartLine(
-                                          product: l.product.copyWith(gstRate: nextRate),
-                                          qty: l.qty,
-                                          discountPct: l.discountPct,
-                                        );
-                                        widget.onLinesSynced(List.of(_lines));
-                                      }
-                                    });
+                                    final i = c.lines.indexWhere((x) => x.product.id == l.product.id);
+                                    if (i >= 0) {
+                                      c.lines[i] = CartLine(
+                                        product: l.product.copyWith(gstRate: nextRate),
+                                        qty: l.qty,
+                                        discountPct: l.discountPct,
+                                      );
+                                      onLinesSynced(List.of(c.lines));
+                                      c.update();
+                                    }
                                   },
                                   child: Container(
                                     padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
@@ -2932,24 +3040,23 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 IconButton(
-                                  icon: const Icon(Icons.remove_circle_outline),
+                                  icon: const AppIcon(HugeIcons.strokeRoundedRemoveCircle),
                                   iconSize: 20,
                                   onPressed: () {
                                     final next = l.qty - 1;
-                                    widget.onQtyChanged(l.product.id, next);
-                                    setState(() {
-                                      if (next <= 0) {
-                                        _lines.removeWhere(
-                                          (x) => x.product.id == l.product.id,
-                                        );
-                                      } else {
-                                        final i = _lines.indexWhere(
-                                          (x) => x.product.id == l.product.id,
-                                        );
-                                        if (i >= 0) _lines[i] = l.copyWith(qty: next);
-                                      }
-                                    });
-                                    if (_lines.isEmpty) {
+                                    onQtyChanged(l.product.id, next);
+                                    if (next <= 0) {
+                                      c.lines.removeWhere(
+                                        (x) => x.product.id == l.product.id,
+                                      );
+                                    } else {
+                                      final i = c.lines.indexWhere(
+                                        (x) => x.product.id == l.product.id,
+                                      );
+                                      if (i >= 0) c.lines[i] = l.copyWith(qty: next);
+                                    }
+                                    c.update();
+                                    if (c.lines.isEmpty) {
                                       Navigator.of(context).pop();
                                     }
                                   },
@@ -2962,25 +3069,24 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
                                   ),
                                 ),
                                 IconButton(
-                                  icon: const Icon(Icons.add_circle_outline),
+                                  icon: const AppIcon(HugeIcons.strokeRoundedAddCircle),
                                   iconSize: 20,
                                   onPressed: (isServiceUnitFlutter(l.product.unit) || l.qty + 1 <= l.product.stockQty)
                                       ? () {
-                                          widget.onQtyChanged(
+                                          onQtyChanged(
                                             l.product.id,
                                             l.qty + 1,
                                           );
-                                          setState(() {
-                                            final i = _lines.indexWhere(
-                                              (x) =>
-                                                  x.product.id == l.product.id,
+                                          final i = c.lines.indexWhere(
+                                            (x) =>
+                                                x.product.id == l.product.id,
+                                          );
+                                          if (i >= 0) {
+                                            c.lines[i] = l.copyWith(
+                                              qty: l.qty + 1,
                                             );
-                                            if (i >= 0) {
-                                              _lines[i] = l.copyWith(
-                                                qty: l.qty + 1,
-                                              );
-                                            }
-                                          });
+                                          }
+                                          c.update();
                                         }
                                       : null,
                                 ),
@@ -2997,7 +3103,7 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
                     Builder(
                       builder: (_) {
                         final feat =
-                            widget.session.store?.features ??
+                            session.store?.features ??
                             const CategoryFeaturesModel();
                         final orderModes = <String>[
                           'COUNTER',
@@ -3030,18 +3136,21 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
                                         child: ChoiceChip(
                                           visualDensity: VisualDensity.compact,
                                           label: Text(m, style: const TextStyle(fontSize: 10.5)),
-                                          selected: _orderType == m,
-                                          onSelected: (_) => setState(() => _orderType = m),
+                                          selected: c.orderType == m,
+                                          onSelected: (_) {
+                                            c.orderType = m;
+                                            c.update();
+                                          },
                                         ),
                                       ),
                                     )
                                     .toList(),
                               ),
                             ),
-                          if (_orderType == 'DINE_IN' && feat.enableTablesKot) ...[
+                          if (c.orderType == 'DINE_IN' && feat.enableTablesKot) ...[
                             const SizedBox(height: 8),
                             TextField(
-                              controller: _tableCtrl,
+                              controller: c.tableCtrl,
                               decoration: const InputDecoration(
                                 labelText: 'Table / Room / Bay No (e.g. T1, A2)',
                                 isDense: true,
@@ -3054,8 +3163,8 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
                             children: [
                               Expanded(
                                 child: TextField(
-                                  controller: _nameCtrl,
-                                  onChanged: (_) => setState(() {}),
+                                  controller: c.nameCtrl,
+                                  onChanged: (_) => c.update(),
                                   decoration: const InputDecoration(
                                     labelText: 'Customer Name',
                                     isDense: true,
@@ -3066,9 +3175,9 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
                               const SizedBox(width: 8),
                               Expanded(
                                 child: TextField(
-                                  controller: _phoneCtrl,
+                                  controller: c.phoneCtrl,
                                   keyboardType: TextInputType.phone,
-                                  onChanged: (_) => setState(() {}),
+                                  onChanged: (_) => c.update(),
                                   decoration: const InputDecoration(
                                     labelText: 'Mobile (WhatsApp/Udhaar)',
                                     isDense: true,
@@ -3080,7 +3189,7 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
                           ),
                           const SizedBox(height: 8),
                           TextField(
-                            controller: _gstinCtrl,
+                            controller: c.gstinCtrl,
                             textCapitalization: TextCapitalization.characters,
                             decoration: const InputDecoration(
                               labelText: 'Party GSTIN (Optional - B2B Invoice)',
@@ -3091,23 +3200,23 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
                           Builder(
                             builder: (_) {
                               final allCust =
-                                  widget.posApi.offlineSync.snapshot?.customers ??
+                                  posApi.offlineSync.snapshot?.customers ??
                                   const <PosCustomer>[];
                               if (allCust.isEmpty) return const SizedBox.shrink();
-                              final phoneQ = _phoneCtrl.text.trim().toLowerCase();
-                              final nameQ = _nameCtrl.text.trim().toLowerCase();
+                              final phoneQ = c.phoneCtrl.text.trim().toLowerCase();
+                              final nameQ = c.nameCtrl.text.trim().toLowerCase();
                               final exact = phoneQ.isNotEmpty
-                                  ? allCust.where((c) => c.phone == phoneQ).firstOrNull
+                                  ? allCust.where((cu) => cu.phone == phoneQ).firstOrNull
                                   : null;
-                              final matches = allCust.where((c) {
-                                if (exact != null && c.id == exact.id) return false;
+                              final matches = allCust.where((cu) {
+                                if (exact != null && cu.id == exact.id) return false;
                                 if (phoneQ.length >= 2 &&
-                                    c.phone.toLowerCase().contains(phoneQ)) {
+                                    cu.phone.toLowerCase().contains(phoneQ)) {
                                   return true;
                                 }
                                 if (nameQ.isNotEmpty &&
                                     nameQ != 'walk-in customer' &&
-                                    c.name.toLowerCase().contains(nameQ)) {
+                                    cu.name.toLowerCase().contains(nameQ)) {
                                   return true;
                                 }
                                 return phoneQ.isEmpty &&
@@ -3171,20 +3280,19 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
                                         separatorBuilder: (_, _) =>
                                             const SizedBox(width: 6),
                                         itemBuilder: (_, idx) {
-                                          final c = matches[idx];
+                                          final cu = matches[idx];
                                           return ActionChip(
                                             visualDensity: VisualDensity.compact,
                                             label: Text(
-                                              c.balanceDue > 0
-                                                  ? '${c.name} (Due ${formatInr(c.balanceDue)})'
-                                                  : '${c.name} • ${c.phone}',
+                                              cu.balanceDue > 0
+                                                  ? '${cu.name} (Due ${formatInr(cu.balanceDue)})'
+                                                  : '${cu.name} • ${cu.phone}',
                                               style: const TextStyle(fontSize: 11),
                                             ),
                                             onPressed: () {
-                                              setState(() {
-                                                _nameCtrl.text = c.name;
-                                                _phoneCtrl.text = c.phone;
-                                              });
+                                              c.nameCtrl.text = cu.name;
+                                              c.phoneCtrl.text = cu.phone;
+                                              c.update();
                                             },
                                           );
                                         },
@@ -3195,13 +3303,13 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
                               );
                             },
                           ),
-                          if (widget.session.store?.features.enableCrmLoyalty ?? true) ...[
+                          if (session.store?.features.enableCrmLoyalty ?? true) ...[
                             const SizedBox(height: 8),
                             Row(
                               children: [
                                 Expanded(
                                   child: TextField(
-                                    controller: _couponCtrl,
+                                    controller: c.couponCtrl,
                                     textCapitalization: TextCapitalization.characters,
                                     decoration: const InputDecoration(
                                       labelText: 'Promo Coupon Code',
@@ -3212,8 +3320,8 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
                                 ),
                                 const SizedBox(width: 8),
                                 OutlinedButton(
-                                  onPressed: _applyCoupon,
-                                  child: Text(_appliedCouponCode != null ? 'Applied ✓' : 'Apply'),
+                                  onPressed: c.applyCoupon,
+                                  child: Text(c.appliedCouponCode != null ? 'Applied ✓' : 'Apply'),
                                 ),
                               ],
                             ),
@@ -3229,16 +3337,18 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
                                     label: Text('%'),
                                   ),
                                 ],
-                                selected: {_discountType},
-                                onSelectionChanged: (v) =>
-                                    setState(() => _discountType = v.first),
+                                selected: {c.discountType},
+                                onSelectionChanged: (v) {
+                                  c.discountType = v.first;
+                                  c.update();
+                                },
                               ),
                               const SizedBox(width: 8),
                               Expanded(
                                 child: TextField(
-                                  controller: _discountCtrl,
+                                  controller: c.discountCtrl,
                                   keyboardType: TextInputType.number,
-                                  onChanged: (_) => setState(() {}),
+                                  onChanged: (_) => c.update(),
                                   decoration: const InputDecoration(
                                     labelText: 'Bill Discount',
                                     isDense: true,
@@ -3283,29 +3393,32 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
                               'UPI',
                               'CARD',
                               'SPLIT',
-                              if (widget.session.store?.features.enableCreditLedger ?? true)
+                              if (session.store?.features.enableCreditLedger ?? true)
                                 'CREDIT',
                             ]
                                 .map((m) {
-                                  final selected = _paymentMode == m;
+                                  final selected = c.paymentMode == m;
                                   return ChoiceChip(
                                     label: Text(m == 'UPI' ? 'UPI QR' : m),
                                     selected: selected,
                                     selectedColor: PosTheme.primary,
+                                    checkmarkColor: Colors.white,
                                     labelStyle: TextStyle(
                                       color:
                                           selected ? Colors.white : PosTheme.ink,
                                       fontWeight: FontWeight.bold,
                                       fontSize: 12,
                                     ),
-                                    onSelected: (_) =>
-                                        setState(() => _paymentMode = m),
+                                    onSelected: (_) {
+                                      c.paymentMode = m;
+                                      c.update();
+                                    },
                                   );
                                 })
                                 .toList(),
                           ),
 
-                          if (_paymentMode == 'UPI') ...[
+                          if (c.paymentMode == 'UPI') ...[
                             const SizedBox(height: 12),
                             if (upiUri.isNotEmpty)
                               Container(
@@ -3329,7 +3442,7 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
                                             CrossAxisAlignment.start,
                                         children: [
                                           Text(
-                                            'Scan & Pay ${formatInr(_grandTotal)}',
+                                            'Scan & Pay ${formatInr(c.grandTotal)}',
                                             style: const TextStyle(
                                               fontWeight: FontWeight.w900,
                                               color: PosTheme.ink,
@@ -3369,13 +3482,13 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
                               ),
                           ],
 
-                          if (_paymentMode == 'SPLIT') ...[
+                          if (c.paymentMode == 'SPLIT') ...[
                             const SizedBox(height: 10),
                             Row(
                               children: [
                                 Expanded(
                                   child: TextField(
-                                    controller: _cashCtrl,
+                                    controller: c.cashCtrl,
                                     keyboardType: TextInputType.number,
                                     decoration: const InputDecoration(
                                       labelText: 'Cash ₹',
@@ -3387,7 +3500,7 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
                                 const SizedBox(width: 6),
                                 Expanded(
                                   child: TextField(
-                                    controller: _upiCtrl,
+                                    controller: c.upiCtrl,
                                     keyboardType: TextInputType.number,
                                     decoration: const InputDecoration(
                                       labelText: 'UPI ₹',
@@ -3399,7 +3512,7 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
                                 const SizedBox(width: 6),
                                 Expanded(
                                   child: TextField(
-                                    controller: _cardCtrl,
+                                    controller: c.cardCtrl,
                                     keyboardType: TextInputType.number,
                                     decoration: const InputDecoration(
                                       labelText: 'Card ₹',
@@ -3412,10 +3525,10 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
                             ),
                           ],
 
-                          if (_paymentMode == 'CREDIT') ...[
+                          if (c.paymentMode == 'CREDIT') ...[
                             const SizedBox(height: 10),
                             TextField(
-                              controller: _creditPaidCtrl,
+                              controller: c.creditPaidCtrl,
                               keyboardType: TextInputType.number,
                               decoration: const InputDecoration(
                                 labelText: 'Paid Now (₹0 if full Udhaar)',
@@ -3436,26 +3549,28 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
                                 ...[3, 7, 15, 30].map((d) => ActionChip(
                                       label: Text('+${d}d', style: const TextStyle(fontSize: 10.5)),
                                       visualDensity: VisualDensity.compact,
-                                      onPressed: () => setState(
-                                        () => _creditDueDate = DateTime.now().add(Duration(days: d)),
-                                      ),
+                                      onPressed: () {
+                                        c.creditDueDate = DateTime.now().add(Duration(days: d));
+                                        c.update();
+                                      },
                                     )),
                                 OutlinedButton.icon(
                                   style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact),
                                   onPressed: () async {
                                     final picked = await showDatePicker(
                                       context: context,
-                                      initialDate: _creditDueDate,
+                                      initialDate: c.creditDueDate,
                                       firstDate: DateTime.now(),
                                       lastDate: DateTime.now().add(const Duration(days: 365)),
                                     );
-                                    if (picked != null) {
-                                      setState(() => _creditDueDate = picked);
+                                    if (picked != null && !c.isClosed) {
+                                      c.creditDueDate = picked;
+                                      c.update();
                                     }
                                   },
-                                  icon: const Icon(Icons.calendar_today_rounded, size: 13),
+                                  icon: const AppIcon(HugeIcons.strokeRoundedCalendar03, size: 14),
                                   label: Text(
-                                    '${_creditDueDate.day.toString().padLeft(2, '0')}/${_creditDueDate.month.toString().padLeft(2, '0')}/${_creditDueDate.year}',
+                                    '${c.creditDueDate.day.toString().padLeft(2, '0')}/${c.creditDueDate.month.toString().padLeft(2, '0')}/${c.creditDueDate.year}',
                                     style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
                                   ),
                                 ),
@@ -3469,7 +3584,7 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
                     // Complete Bill & GST Summary Card
                     Builder(
                       builder: (_) {
-                        final bt = _billTotals;
+                        final bt = c.billTotals;
                         final cgst = bt.taxAmount / 2;
                         return Container(
                           margin: const EdgeInsets.only(top: 12),
@@ -3523,7 +3638,7 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
                       },
                     ),
 
-                    if (_error != null) ...[
+                    if (c.error != null) ...[
                       const SizedBox(height: 10),
                       Container(
                         padding: const EdgeInsets.all(10),
@@ -3532,7 +3647,7 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
                           borderRadius: BorderRadius.circular(10),
                         ),
                         child: Text(
-                          _error!,
+                          c.error!,
                           style: const TextStyle(
                             color: PosTheme.dangerDark,
                             fontSize: 12,
@@ -3552,8 +3667,8 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
                 ),
                 child: Row(
                   children: [
-                    if ((widget.session.store?.features.enableTablesKot ?? false) ||
-                        (widget.session.store?.features.enableKdsKitchen ?? false)) ...[
+                    if ((session.store?.features.enableTablesKot ?? false) ||
+                        (session.store?.features.enableKdsKitchen ?? false)) ...[
                       OutlinedButton.icon(
                         style: OutlinedButton.styleFrom(
                           foregroundColor: const Color(0xFFEA580C),
@@ -3563,9 +3678,9 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
                             borderRadius: BorderRadius.circular(14),
                           ),
                         ),
-                        onPressed: _firingKot || _submitting ? null : _fireKot,
-                        icon: const Icon(Icons.soup_kitchen_rounded, size: 18),
-                        label: Text(_firingKot ? '...' : 'KOT'),
+                        onPressed: c.firingKot || c.submitting ? null : c.fireKot,
+                        icon: const AppIcon(HugeIcons.strokeRoundedChefHat, size: 18),
+                        label: Text(c.firingKot ? '...' : 'KOT'),
                       ),
                       const SizedBox(width: 8),
                     ],
@@ -3579,12 +3694,12 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
                             borderRadius: BorderRadius.circular(14),
                           ),
                         ),
-                        onPressed: _submitting ? null : _submitBill,
-                        icon: const Icon(Icons.print_rounded),
+                        onPressed: c.submitting ? null : () => c.submitBill(context),
+                        icon: const AppIcon(HugeIcons.strokeRoundedPrinter),
                         label: Text(
-                          _submitting
+                          c.submitting
                               ? 'Generating Bill...'
-                              : 'Complete & Print • ${formatInr(_grandTotal)}',
+                              : 'Complete & Print • ${formatInr(c.grandTotal)}',
                           style: const TextStyle(
                             fontSize: 15,
                             fontWeight: FontWeight.w800,

@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:get/get.dart';
+import 'package:toastification/toastification.dart';
 
 import 'models/customer_models.dart';
 import 'models/pos_models.dart';
@@ -17,192 +19,222 @@ void main() {
   runApp(const BillinPosScannerApp());
 }
 
+class AppRootController extends GetxController {
+  final PosApi posApi = PosApi();
+  final CustomerApi customerApi = CustomerApi();
+
+  final Rxn<UserSession> session = Rxn<UserSession>();
+  final Rxn<CustomerSession> customerSession = Rxn<CustomerSession>();
+  final Rxn<PairedStation> scannerOnlyStation = Rxn<PairedStation>();
+  final RxBool scannerOnlyMode = false.obs;
+  final RxBool loading = true.obs;
+
+  @override
+  void onInit() {
+    super.onInit();
+    restoreState();
+  }
+
+  Future<void> restoreState() async {
+    final savedSession = await posApi.loadSavedSession();
+    final savedCustomer = await customerApi.loadSavedSession();
+    final savedStation = await posApi.scannerApi.loadSavedStation();
+    session.value = savedSession;
+    customerSession.value = savedCustomer;
+    scannerOnlyStation.value = savedStation;
+    loading.value = false;
+  }
+
+  void updateCustomerSession(CustomerSession updated) {
+    customerApi.saveSession(updated);
+    customerSession.value = updated;
+  }
+
+  Future<void> logoutCustomer() async {
+    await customerApi.clearSession();
+    customerSession.value = null;
+  }
+
+  void updatePosSession(UserSession updated) {
+    posApi.saveSession(updated);
+    session.value = updated;
+  }
+
+  Future<void> logoutPos() async {
+    await posApi.clearSession();
+    session.value = null;
+  }
+
+  Future<void> unpairScanner() async {
+    await posApi.scannerApi.clearStation();
+    scannerOnlyStation.value = null;
+  }
+}
+
 class BillinPosScannerApp extends StatelessWidget {
   const BillinPosScannerApp({super.key});
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'BillBadshah POS',
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        brightness: Brightness.light,
-        scaffoldBackgroundColor: PosTheme.bg,
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: PosTheme.primary,
+    return ToastificationWrapper(
+      child: GetMaterialApp(
+        title: 'BillBadshah POS',
+        debugShowCheckedModeBanner: false,
+        theme: ThemeData(
           brightness: Brightness.light,
-        ),
-        useMaterial3: true,
-        inputDecorationTheme: InputDecorationTheme(
-          filled: true,
-          fillColor: const Color(0xFFF8FAFC),
-          contentPadding: const EdgeInsets.symmetric(
-            horizontal: 14,
-            vertical: 13,
+          scaffoldBackgroundColor: PosTheme.bg,
+          colorScheme: ColorScheme.fromSeed(
+            seedColor: PosTheme.primary,
+            brightness: Brightness.light,
           ),
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
-            borderSide: const BorderSide(color: PosTheme.border),
+          iconTheme: const IconThemeData(size: 20, color: PosTheme.ink),
+          appBarTheme: const AppBarTheme(
+            iconTheme: IconThemeData(size: 22),
+            actionsIconTheme: IconThemeData(size: 22),
           ),
-          enabledBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
-            borderSide: const BorderSide(color: PosTheme.border),
+          iconButtonTheme: IconButtonThemeData(
+            style: IconButton.styleFrom(iconSize: 22),
           ),
-          focusedBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
-            borderSide: const BorderSide(color: PosTheme.primary, width: 1.6),
+          chipTheme: const ChipThemeData(
+            selectedColor: PosTheme.primarySoft,
+            checkmarkColor: PosTheme.primaryDark,
           ),
-          errorBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
-            borderSide: const BorderSide(color: PosTheme.danger),
-          ),
-          labelStyle: const TextStyle(
-            fontSize: 13,
-            color: PosTheme.slate,
-            fontWeight: FontWeight.w500,
-          ),
-          hintStyle: const TextStyle(fontSize: 13, color: PosTheme.muted),
-        ),
-        filledButtonTheme: FilledButtonThemeData(
-          style: FilledButton.styleFrom(
-            shape: RoundedRectangleBorder(
+          useMaterial3: true,
+          inputDecorationTheme: InputDecorationTheme(
+            filled: true,
+            fillColor: const Color(0xFFF8FAFC),
+            prefixIconConstraints: const BoxConstraints(
+              minWidth: 42,
+              minHeight: 42,
+            ),
+            suffixIconConstraints: const BoxConstraints(
+              minWidth: 42,
+              minHeight: 42,
+            ),
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 14,
+              vertical: 13,
+            ),
+            border: OutlineInputBorder(
               borderRadius: BorderRadius.circular(12),
+              borderSide: const BorderSide(color: PosTheme.border),
             ),
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
-            textStyle: const TextStyle(
-              fontSize: 13.5,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-        ),
-        outlinedButtonTheme: OutlinedButtonThemeData(
-          style: OutlinedButton.styleFrom(
-            shape: RoundedRectangleBorder(
+            enabledBorder: OutlineInputBorder(
               borderRadius: BorderRadius.circular(12),
+              borderSide: const BorderSide(color: PosTheme.border),
             ),
-            side: const BorderSide(color: PosTheme.border),
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+              borderSide: const BorderSide(color: PosTheme.primary, width: 1.6),
+            ),
+            errorBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+              borderSide: const BorderSide(color: PosTheme.danger),
+            ),
+            labelStyle: const TextStyle(
+              fontSize: 13,
+              color: PosTheme.slate,
+              fontWeight: FontWeight.w500,
+            ),
+            hintStyle: const TextStyle(fontSize: 13, color: PosTheme.muted),
+          ),
+          filledButtonTheme: FilledButtonThemeData(
+            style: FilledButton.styleFrom(
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+              textStyle: const TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+          outlinedButtonTheme: OutlinedButtonThemeData(
+            style: OutlinedButton.styleFrom(
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+              side: const BorderSide(color: PosTheme.border),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            ),
+          ),
+          bottomSheetTheme: const BottomSheetThemeData(
+            backgroundColor: Colors.white,
+            surfaceTintColor: Colors.white,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+            ),
           ),
         ),
-        bottomSheetTheme: const BottomSheetThemeData(
-          backgroundColor: Colors.white,
-          surfaceTintColor: Colors.white,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-          ),
-        ),
+        home: const _PosAppRoot(),
       ),
-      home: const _PosAppRoot(),
     );
   }
 }
 
-class _PosAppRoot extends StatefulWidget {
+class _PosAppRoot extends StatelessWidget {
   const _PosAppRoot();
 
   @override
-  State<_PosAppRoot> createState() => _PosAppRootState();
-}
-
-class _PosAppRootState extends State<_PosAppRoot> {
-  final PosApi _posApi = PosApi();
-  final CustomerApi _customerApi = CustomerApi();
-
-  UserSession? _session;
-  CustomerSession? _customerSession;
-  PairedStation? _scannerOnlyStation;
-  bool _scannerOnlyMode = false;
-  bool _loading = true;
-
-  @override
-  void initState() {
-    super.initState();
-    _restoreState();
-  }
-
-  Future<void> _restoreState() async {
-    final savedSession = await _posApi.loadSavedSession();
-    final savedCustomer = await _customerApi.loadSavedSession();
-    final savedStation = await _posApi.scannerApi.loadSavedStation();
-    if (!mounted) return;
-    setState(() {
-      _session = savedSession;
-      _customerSession = savedCustomer;
-      _scannerOnlyStation = savedStation;
-      _loading = false;
-    });
-  }
-
-  @override
   Widget build(BuildContext context) {
-    if (_loading) {
-      return const Scaffold(
-        backgroundColor: PosTheme.bg,
-        body: Center(
-          child: CircularProgressIndicator(color: PosTheme.primary),
-        ),
-      );
-    }
-
-    if (_customerSession != null) {
-      return CustomerHomeShell(
-        customerApi: _customerApi,
-        session: _customerSession!,
-        onSessionUpdated: (updated) {
-          _customerApi.saveSession(updated);
-          setState(() => _customerSession = updated);
-        },
-        onLogout: () async {
-          await _customerApi.clearSession();
-          if (mounted) setState(() => _customerSession = null);
-        },
-      );
-    }
-
-    if (_session != null) {
-      return PosHomeShell(
-        posApi: _posApi,
-        session: _session!,
-        onSessionUpdated: (updated) {
-          _posApi.saveSession(updated);
-          setState(() => _session = updated);
-        },
-        onLogout: () async {
-          await _posApi.clearSession();
-          if (mounted) setState(() => _session = null);
-        },
-      );
-    }
-
-    if (_scannerOnlyMode) {
-      if (_scannerOnlyStation == null) {
-        return PairScreen(
-          api: _posApi.scannerApi,
-          onBack: () => setState(() => _scannerOnlyMode = false),
-          onPaired: (station) => setState(() => _scannerOnlyStation = station),
+    final controller = Get.put(AppRootController(), permanent: true);
+    return Obx(() {
+      if (controller.loading.value) {
+        return const Scaffold(
+          backgroundColor: PosTheme.bg,
+          body: Center(
+            child: CircularProgressIndicator(color: PosTheme.primary),
+          ),
         );
       }
-      return ScannerScreen(
-        api: _posApi.scannerApi,
-        station: _scannerOnlyStation!,
-        onStationUpdated: (updated) => _scannerOnlyStation = updated,
-        onUnpair: () async {
-          await _posApi.scannerApi.clearStation();
-          if (mounted) {
-            setState(() {
-              _scannerOnlyStation = null;
-            });
-          }
-        },
-      );
-    }
 
-    return LoginScreen(
-      posApi: _posApi,
-      customerApi: _customerApi,
-      onLoggedIn: (session) => setState(() => _session = session),
-      onCustomerLoggedIn: (cs) => setState(() => _customerSession = cs),
-      onOpenScannerOnly: () => setState(() => _scannerOnlyMode = true),
-    );
+      final cs = controller.customerSession.value;
+      if (cs != null) {
+        return CustomerHomeShell(
+          customerApi: controller.customerApi,
+          session: cs,
+          onSessionUpdated: controller.updateCustomerSession,
+          onLogout: controller.logoutCustomer,
+        );
+      }
+
+      final s = controller.session.value;
+      if (s != null) {
+        return PosHomeShell(
+          posApi: controller.posApi,
+          session: s,
+          onSessionUpdated: controller.updatePosSession,
+          onLogout: controller.logoutPos,
+        );
+      }
+
+      if (controller.scannerOnlyMode.value) {
+        final station = controller.scannerOnlyStation.value;
+        if (station == null) {
+          return PairScreen(
+            api: controller.posApi.scannerApi,
+            onBack: () => controller.scannerOnlyMode.value = false,
+            onPaired: (st) => controller.scannerOnlyStation.value = st,
+          );
+        }
+        return ScannerScreen(
+          api: controller.posApi.scannerApi,
+          station: station,
+          onStationUpdated: (updated) =>
+              controller.scannerOnlyStation.value = updated,
+          onUnpair: controller.unpairScanner,
+        );
+      }
+
+      return LoginScreen(
+        posApi: controller.posApi,
+        customerApi: controller.customerApi,
+        onLoggedIn: (newSession) => controller.session.value = newSession,
+        onCustomerLoggedIn: (newCs) =>
+            controller.customerSession.value = newCs,
+        onOpenScannerOnly: () => controller.scannerOnlyMode.value = true,
+      );
+    });
   }
 }

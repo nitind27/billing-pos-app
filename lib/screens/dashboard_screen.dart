@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:get/get.dart';
 
 import '../models/pos_models.dart';
 import '../services/pos_api.dart';
@@ -26,70 +27,52 @@ import 'store_settings_screen.dart';
 import 'swiggy_zomato_screen.dart';
 import 'tables_kot_screen.dart';
 import 'today_menu_screen.dart';
+import 'package:hugeicons/hugeicons.dart';
+import '../widgets/app_icon.dart';
 
-class DashboardScreen extends StatefulWidget {
-  const DashboardScreen({
-    super.key,
+class DashboardScreenController extends GetxController {
+  DashboardScreenController({
     required this.posApi,
     required this.session,
     this.refreshTrigger,
-    required this.onGoToStock,
-    required this.onGoToBills,
-    this.onOpenTodayBills,
-    this.onOpenLiveOrders,
-    this.onGoToBilling,
-    this.onGoToTables,
-    this.onOpenVoiceBill,
     this.onStoreUpdated,
   });
 
   final PosApi posApi;
   final UserSession session;
   final ValueNotifier<int>? refreshTrigger;
-  final VoidCallback onGoToStock;
-  final VoidCallback onGoToBills;
-  final void Function([String initialPaymentMode])? onOpenTodayBills;
-  final VoidCallback? onOpenLiveOrders;
-  final VoidCallback? onGoToBilling;
-  final VoidCallback? onGoToTables;
-  final VoidCallback? onOpenVoiceBill;
   final ValueChanged<StoreProfile>? onStoreUpdated;
 
-  @override
-  State<DashboardScreen> createState() => _DashboardScreenState();
-}
-
-class _DashboardScreenState extends State<DashboardScreen> {
-  DashboardSummary? _summary;
-  StoreAlertsModel? _alerts;
-  CashbookSummary? _cashbook;
-  StoreRemindersPayload? _remindersPayload;
-  List<DiningTableModel> _liveTables = [];
-  List<KitchenOrderModel> _liveKots = [];
+  DashboardSummary? summary;
+  StoreAlertsModel? alerts;
+  CashbookSummary? cashbook;
+  StoreRemindersPayload? remindersPayload;
+  List<DiningTableModel> liveTables = [];
+  List<KitchenOrderModel> liveKots = [];
   Timer? _liveTimer;
   StreamSubscription<StoreRealtimeEvent>? _realtimeSub;
   int _lastSummaryRevision = 0;
-  bool _loading = true;
-  String? _error;
+  bool loading = true;
+  String? error;
 
   @override
-  void initState() {
-    super.initState();
-    _lastSummaryRevision = widget.posApi.offlineSync.summaryRevision;
-    widget.posApi.offlineSync.addListener(_onCacheUpdated);
-    widget.refreshTrigger?.addListener(_onExternalRefresh);
-    final cachedServer = widget.posApi.offlineSync.lastServerSummary;
-    final storeKey = widget.session.storeId ?? widget.session.store?.id ?? widget.session.userId;
+  void onInit() {
+    super.onInit();
+    _lastSummaryRevision = posApi.offlineSync.summaryRevision;
+    posApi.offlineSync.addListener(_onCacheUpdated);
+    refreshTrigger?.addListener(_onExternalRefresh);
+    final cachedServer = posApi.offlineSync.lastServerSummary;
+    final storeKey = session.storeId ?? session.store?.id ?? session.userId;
     if (cachedServer != null &&
-        widget.posApi.offlineSync.lastServerSummaryStoreId == storeKey) {
-      _summary = cachedServer;
-      _loading = false;
-    } else if (!widget.posApi.offlineSync.isOnline &&
-        widget.posApi.offlineSync.snapshot != null) {
-      _summary = widget.posApi.offlineSync.buildCachedSummary();
-      _loading = false;
+        posApi.offlineSync.lastServerSummaryStoreId == storeKey) {
+      summary = cachedServer;
+      loading = false;
+    } else if (!posApi.offlineSync.isOnline &&
+        posApi.offlineSync.snapshot != null) {
+      summary = posApi.offlineSync.buildCachedSummary();
+      loading = false;
     }
-    _load();
+    load();
     _liveTimer = Timer.periodic(
       const Duration(seconds: 8),
       (_) {
@@ -97,7 +80,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         _refreshLiveHospitality();
       },
     );
-    _realtimeSub = widget.posApi.realtime.events.listen((_) {
+    _realtimeSub = posApi.realtime.events.listen((_) {
       _refreshLiveSummary();
       _refreshLiveHospitality();
     });
@@ -166,15 +149,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Future<void> _refreshLiveSummary() async {
-    if (!mounted) return;
+    if (isClosed) return;
     try {
-      final sumFuture = widget.posApi.fetchSummary(widget.session);
-      final invFuture = widget.posApi
-          .fetchInvoices(widget.session)
+      final sumFuture = posApi.fetchSummary(session);
+      final invFuture = posApi
+          .fetchInvoices(session)
           .then<List<PosInvoice>?>((v) => v)
           .catchError((_) => null);
-      final expFuture = widget.posApi
-          .fetchExpenses(widget.session)
+      final expFuture = posApi
+          .fetchExpenses(session)
           .then<CashbookSummary?>((v) => v.cashbook)
           .catchError((_) => null);
       final rawSummary = await sumFuture;
@@ -184,48 +167,46 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ? _reconcileSummaryWithInvoices(rawSummary, invList)
           : rawSummary;
       final storeKey =
-          widget.session.storeId ?? widget.session.store?.id ?? widget.session.userId;
-      widget.posApi.offlineSync.cacheServerSummary(storeKey, reconciled);
-      if (!mounted) return;
-      setState(() {
-        _summary = reconciled;
-        if (cb != null) _cashbook = cb;
-      });
+          session.storeId ?? session.store?.id ?? session.userId;
+      posApi.offlineSync.cacheServerSummary(storeKey, reconciled);
+      if (isClosed) return;
+      summary = reconciled;
+      if (cb != null) cashbook = cb;
+      if (!isClosed) update();
     } catch (_) {
       // silent background refresh
     }
   }
 
   void _onExternalRefresh() {
-    if (!mounted) return;
-    _load();
+    if (isClosed) return;
+    load();
   }
 
   Future<void> _refreshLiveHospitality() async {
-    if (!mounted) return;
-    final feat = widget.session.store?.features ?? const CategoryFeaturesModel();
+    if (isClosed) return;
+    final feat = session.store?.features ?? const CategoryFeaturesModel();
     if (!feat.enableTablesKot && !feat.enableKdsKitchen && !feat.enableOnlineOrders) return;
     try {
       final results = await Future.wait([
         if (feat.enableTablesKot)
-          widget.posApi.fetchTables(widget.session).catchError((_) => _liveTables)
+          posApi.fetchTables(session).catchError((_) => liveTables)
         else
           Future.value(const <DiningTableModel>[]),
-        widget.posApi.fetchKots(widget.session).catchError((_) => _liveKots),
+        posApi.fetchKots(session).catchError((_) => liveKots),
       ]);
-      if (!mounted) return;
-      setState(() {
-        _liveTables = results[0] as List<DiningTableModel>;
-        _liveKots = results[1] as List<KitchenOrderModel>;
-      });
+      if (isClosed) return;
+      liveTables = results[0] as List<DiningTableModel>;
+      liveKots = results[1] as List<KitchenOrderModel>;
+      if (!isClosed) update();
     } catch (_) {
       // silent refresh
     }
   }
 
   void _onCacheUpdated() {
-    if (!mounted) return;
-    final sync = widget.posApi.offlineSync;
+    if (isClosed) return;
+    final sync = posApi.offlineSync;
     if (sync.summaryRevision > _lastSummaryRevision) {
       _lastSummaryRevision = sync.summaryRevision;
       if (sync.isOnline) {
@@ -234,48 +215,46 @@ class _DashboardScreenState extends State<DashboardScreen> {
       }
     }
     // Never clobber accurate server summary with partial offline snapshot while online
-    if (sync.isOnline && _summary != null) return;
+    if (sync.isOnline && summary != null) return;
     if (sync.snapshot == null) return;
-    setState(() {
-      _summary = sync.buildCachedSummary();
-    });
+    summary = sync.buildCachedSummary();
+    if (!isClosed) update();
   }
 
   @override
-  void dispose() {
+  void onClose() {
     _realtimeSub?.cancel();
     _liveTimer?.cancel();
-    widget.refreshTrigger?.removeListener(_onExternalRefresh);
-    widget.posApi.offlineSync.removeListener(_onCacheUpdated);
-    super.dispose();
+    refreshTrigger?.removeListener(_onExternalRefresh);
+    posApi.offlineSync.removeListener(_onCacheUpdated);
+    super.onClose();
   }
 
-  Future<void> _load() async {
+  Future<void> load() async {
     _refreshLiveHospitality();
-    setState(() {
-      if (_summary == null) _loading = true;
-      _error = null;
-    });
+    if (summary == null) loading = true;
+    error = null;
+    if (!isClosed) update();
     try {
-      final sumFuture = widget.posApi.fetchSummary(widget.session);
-      final invFuture = widget.posApi
-          .fetchInvoices(widget.session)
+      final sumFuture = posApi.fetchSummary(session);
+      final invFuture = posApi
+          .fetchInvoices(session)
           .then<List<PosInvoice>?>((v) => v)
           .catchError((_) => null);
-      final alertsFuture = widget.posApi
-          .fetchAlerts(widget.session)
+      final alertsFuture = posApi
+          .fetchAlerts(session)
           .then<StoreAlertsModel?>((v) => v)
           .catchError((_) => null);
-      final expFuture = widget.posApi
-          .fetchExpenses(widget.session)
+      final expFuture = posApi
+          .fetchExpenses(session)
           .then<CashbookSummary?>((v) => v.cashbook)
           .catchError((_) => null);
-      final remFuture = widget.posApi
-          .fetchReminders(widget.session)
+      final remFuture = posApi
+          .fetchReminders(session)
           .then<StoreRemindersPayload?>((v) => v)
           .catchError((_) => null);
-      final meFuture = widget.posApi
-          .refreshMe(widget.session)
+      final meFuture = posApi
+          .refreshMe(session)
           .then<UserSession?>((v) => v)
           .catchError((_) => null);
 
@@ -285,52 +264,102 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ? _reconcileSummaryWithInvoices(rawRes, invList)
           : rawRes;
       final storeKey =
-          widget.session.storeId ?? widget.session.store?.id ?? widget.session.userId;
-      widget.posApi.offlineSync.cacheServerSummary(storeKey, res);
+          session.storeId ?? session.store?.id ?? session.userId;
+      posApi.offlineSync.cacheServerSummary(storeKey, res);
       final al = await alertsFuture;
       final cb = await expFuture;
       final rem = await remFuture;
       final me = await meFuture;
-      if (mounted) {
-        if (me?.store != null) widget.onStoreUpdated?.call(me!.store!);
-        setState(() {
-          _summary = res;
-          if (al != null) _alerts = al;
-          if (cb != null) _cashbook = cb;
-          if (rem != null) _remindersPayload = rem;
-        });
+      if (!isClosed) {
+        if (me?.store != null) onStoreUpdated?.call(me!.store!);
+        summary = res;
+        if (al != null) alerts = al;
+        if (cb != null) cashbook = cb;
+        if (rem != null) remindersPayload = rem;
+        update();
       }
     } on PosApiException catch (e) {
-      if (mounted) setState(() => _error = e.message);
+      if (!isClosed) {
+        error = e.message;
+        update();
+      }
     } catch (_) {
-      if (mounted) setState(() => _error = 'Failed to load command center.');
+      if (!isClosed) {
+        error = 'Failed to load command center.';
+        update();
+      }
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (!isClosed) {
+        loading = false;
+        update();
+      }
     }
   }
+}
+
+class DashboardScreen extends StatelessWidget {
+  const DashboardScreen({
+    super.key,
+    required this.posApi,
+    required this.session,
+    this.refreshTrigger,
+    required this.onGoToStock,
+    required this.onGoToBills,
+    this.onOpenTodayBills,
+    this.onOpenLiveOrders,
+    this.onGoToBilling,
+    this.onGoToTables,
+    this.onOpenVoiceBill,
+    this.onStoreUpdated,
+  });
+
+  final PosApi posApi;
+  final UserSession session;
+  final ValueNotifier<int>? refreshTrigger;
+  final VoidCallback onGoToStock;
+  final VoidCallback onGoToBills;
+  final void Function([String initialPaymentMode])? onOpenTodayBills;
+  final VoidCallback? onOpenLiveOrders;
+  final VoidCallback? onGoToBilling;
+  final VoidCallback? onGoToTables;
+  final VoidCallback? onOpenVoiceBill;
+  final ValueChanged<StoreProfile>? onStoreUpdated;
 
   @override
   Widget build(BuildContext context) {
-    if (_loading) {
+    return GetBuilder<DashboardScreenController>(
+      global: false,
+      init: DashboardScreenController(
+        posApi: posApi,
+        session: session,
+        refreshTrigger: refreshTrigger,
+        onStoreUpdated: onStoreUpdated,
+      ),
+      builder: (c) => _buildContent(context, c),
+    );
+  }
+
+  Widget _buildContent(BuildContext context, DashboardScreenController c) {
+    if (c.loading) {
       return const Center(
         child: CircularProgressIndicator(color: PosTheme.primary),
       );
     }
-    if (_error != null) {
+    if (c.error != null) {
       return Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text(_error!, style: const TextStyle(color: PosTheme.primary)),
+            Text(c.error!, style: const TextStyle(color: PosTheme.primary)),
             const SizedBox(height: 10),
-            FilledButton(onPressed: _load, child: const Text('Retry')),
+            FilledButton(onPressed: c.load, child: const Text('Retry')),
           ],
         ),
       );
     }
 
-    final s = _summary!;
-    final store = widget.session.store;
+    final s = c.summary!;
+    final store = session.store;
     final preset = VerticalCategoryPreset.forStore(store);
     final feat = store?.features ?? const CategoryFeaturesModel();
     final isServiceJob =
@@ -338,27 +367,27 @@ class _DashboardScreenState extends State<DashboardScreen> {
         store?.businessCategoryCode != 'HOTEL_RESORT' &&
         store?.businessCategoryCode != 'RESTAURANT_CAFE';
     final logoResolved = PosProduct.resolveImageUrl(
-      widget.session.serverUrl,
+      session.serverUrl,
       store?.logoUrl,
     );
     final drawerCash = (s.cashTotal -
-            (_cashbook?.todayCashExpenses ?? 0) -
-            (_cashbook?.todayCashRefunds ?? 0))
+            (c.cashbook?.todayCashExpenses ?? 0) -
+            (c.cashbook?.todayCashRefunds ?? 0))
         .clamp(0.0, double.infinity);
-    final alertTotal = _alerts?.totalAlerts ?? s.lowStockProducts.length;
+    final alertTotal = c.alerts?.totalAlerts ?? s.lowStockProducts.length;
     final hasOrderFlow =
         feat.enableTablesKot || feat.enableKdsKitchen || feat.enableOnlineOrders;
 
     void openTodayBills([String mode = 'ALL']) {
-      if (widget.onOpenTodayBills != null) {
-        widget.onOpenTodayBills!(mode);
+      if (onOpenTodayBills != null) {
+        onOpenTodayBills!(mode);
       } else {
         Navigator.push(
           context,
           MaterialPageRoute(
             builder: (_) => BillsScreen(
-              posApi: widget.posApi,
-              session: widget.session,
+              posApi: posApi,
+              session: session,
               initialDateRange: 'TODAY',
               initialPaymentMode: mode,
               showAppBar: true,
@@ -369,15 +398,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
 
     void openLiveOrders() {
-      if (widget.onOpenLiveOrders != null) {
-        widget.onOpenLiveOrders!.call();
+      if (onOpenLiveOrders != null) {
+        onOpenLiveOrders!.call();
       } else {
         Navigator.push(
           context,
           MaterialPageRoute(
             builder: (_) => LiveOrdersScreen(
-              posApi: widget.posApi,
-              session: widget.session,
+              posApi: posApi,
+              session: session,
             ),
           ),
         );
@@ -385,7 +414,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
 
     return RefreshIndicator(
-      onRefresh: _load,
+      onRefresh: c.load,
       child: ListView(
         padding: const EdgeInsets.fromLTRB(14, 12, 14, 24),
         children: [
@@ -417,8 +446,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         width: 42,
                         height: 42,
                         fit: BoxFit.contain,
-                        errorBuilder: (_, _, _) => const Icon(
-                          Icons.storefront_rounded,
+                        errorBuilder: (_, _, _) => const AppIcon(
+                          HugeIcons.strokeRoundedStore02,
                           color: PosTheme.primary,
                           size: 30,
                         ),
@@ -432,8 +461,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       color: PosTheme.emeraldSoft,
                       borderRadius: BorderRadius.circular(12),
                     ),
-                    child: const Icon(
-                      Icons.storefront_rounded,
+                    child: const AppIcon(
+                      HugeIcons.strokeRoundedStore02,
                       color: PosTheme.primary,
                       size: 24,
                     ),
@@ -474,7 +503,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           const SizedBox(width: 6),
                           Expanded(
                             child: Text(
-                              widget.session.name,
+                              session.name,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(color: PosTheme.muted, fontSize: 11),
@@ -486,13 +515,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   ),
                 ),
                 IconButton(
-                  onPressed: _load,
+                  onPressed: c.load,
                   tooltip: 'Refresh Data',
                   style: IconButton.styleFrom(
                     backgroundColor: PosTheme.bg,
                     foregroundColor: PosTheme.ink,
                   ),
-                  icon: const Icon(Icons.refresh_rounded, size: 20),
+                  icon: const AppIcon(HugeIcons.strokeRoundedRefresh, size: 20),
                 ),
               ],
             ),
@@ -575,7 +604,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                               ),
                             ),
                             const SizedBox(width: 4),
-                            const Icon(Icons.arrow_forward_ios_rounded, color: Colors.white, size: 12),
+                            const AppIcon(HugeIcons.strokeRoundedArrowRight01, color: Colors.white, size: 14),
                           ],
                         ),
                       ),
@@ -618,16 +647,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           ),
                         ),
                         onPressed: () {
-                          if (preset.isHospitality && widget.onGoToTables != null) {
-                            widget.onGoToTables!.call();
+                          if (preset.isHospitality && onGoToTables != null) {
+                            onGoToTables!.call();
                           } else {
-                            widget.onGoToBilling?.call();
+                            onGoToBilling?.call();
                           }
                         },
-                        icon: Icon(
+                        icon: AppIcon(
                           preset.isHospitality
-                              ? Icons.table_restaurant_rounded
-                              : Icons.point_of_sale_rounded,
+                              ? HugeIcons.strokeRoundedDiningTable
+                              : HugeIcons.strokeRoundedInvoice01,
                           size: 18,
                         ),
                         label: Text(
@@ -655,17 +684,17 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           if (hasOrderFlow) {
                             openLiveOrders();
                           } else if (feat.enableVoiceBilling) {
-                            (widget.onOpenVoiceBill ?? widget.onGoToBilling)?.call();
+                            (onOpenVoiceBill ?? onGoToBilling)?.call();
                           } else {
                             openTodayBills('ALL');
                           }
                         },
-                        icon: Icon(
+                        icon: AppIcon(
                           hasOrderFlow
-                              ? Icons.list_alt_rounded
+                              ? HugeIcons.strokeRoundedListView
                               : feat.enableVoiceBilling
-                              ? Icons.mic_rounded
-                              : Icons.receipt_long_rounded,
+                              ? HugeIcons.strokeRoundedMic01
+                              : HugeIcons.strokeRoundedReceiptDollar,
                           size: 18,
                         ),
                         label: Text(
@@ -691,14 +720,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
             children: [
               Expanded(
                 child: _QuickPillCard(
-                  icon: Icons.account_balance_wallet_rounded,
+                  icon: HugeIcons.strokeRoundedWallet01,
                   label: 'Drawer Cash',
                   value: formatInr(drawerCash),
                   color: PosTheme.emerald,
                   onTap: () => Navigator.push(
                     context,
                     MaterialPageRoute(
-                      builder: (_) => ExpensesScreen(posApi: widget.posApi, session: widget.session),
+                      builder: (_) => ExpensesScreen(posApi: posApi, session: session),
                     ),
                   ),
                 ),
@@ -706,7 +735,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
               const SizedBox(width: 8),
               Expanded(
                 child: _QuickPillCard(
-                  icon: Icons.receipt_long_rounded,
+                  icon: HugeIcons.strokeRoundedReceiptDollar,
                   label: 'Today Bills',
                   value: '${s.todayBills} Bills',
                   color: PosTheme.indigo,
@@ -716,7 +745,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
               const SizedBox(width: 8),
               Expanded(
                 child: _QuickPillCard(
-                  icon: Icons.menu_book_rounded,
+                  icon: HugeIcons.strokeRoundedBookOpen01,
                   label: 'Udhaar Due',
                   value: formatInr(s.totalReceivableDue),
                   color: PosTheme.amber,
@@ -729,7 +758,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           backgroundColor: PosTheme.ink,
                           foregroundColor: Colors.white,
                         ),
-                        body: LedgerScreen(posApi: widget.posApi, session: widget.session),
+                        body: LedgerScreen(posApi: posApi, session: session),
                       ),
                     ),
                   ),
@@ -743,10 +772,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
           if (hasOrderFlow) ...[
             Builder(
               builder: (context) {
-                final bookedCount = _liveTables
+                final bookedCount = c.liveTables
                     .where((t) => t.status != 'VACANT' || t.runningOrders.isNotEmpty)
                     .length;
-                final openKots = _liveKots
+                final openKots = c.liveKots
                     .where((k) =>
                         k.status != 'CANCELLED' &&
                         k.status != 'SERVED' &&
@@ -775,8 +804,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                             color: const Color(0xFFEA580C).withValues(alpha: 0.12),
                             borderRadius: BorderRadius.circular(12),
                           ),
-                          child: const Icon(
-                            Icons.receipt_long_rounded,
+                          child: const AppIcon(
+                            HugeIcons.strokeRoundedReceiptDollar,
                             color: Color(0xFFEA580C),
                             size: 22,
                           ),
@@ -831,22 +860,22 @@ class _DashboardScreenState extends State<DashboardScreen> {
             ),
           ],
 
-          if (_remindersPayload != null &&
-              (_remindersPayload!.reminders.any((r) => r.status == 'PENDING') ||
-                  (_remindersPayload!.subscriptionAlert?.daysLeft != null &&
-                      _remindersPayload!.subscriptionAlert!.daysLeft! <= 7) ||
-                  (_remindersPayload!.subscriptionAlert != null &&
-                      _remindersPayload!.subscriptionAlert!.status != 'ACTIVE')))
+          if (c.remindersPayload != null &&
+              (c.remindersPayload!.reminders.any((r) => r.status == 'PENDING') ||
+                  (c.remindersPayload!.subscriptionAlert?.daysLeft != null &&
+                      c.remindersPayload!.subscriptionAlert!.daysLeft! <= 7) ||
+                  (c.remindersPayload!.subscriptionAlert != null &&
+                      c.remindersPayload!.subscriptionAlert!.status != 'ACTIVE')))
             InkWell(
               onTap: () => Navigator.push(
                 context,
                 MaterialPageRoute(
                   builder: (_) => RemindersScreen(
-                    posApi: widget.posApi,
-                    session: widget.session,
+                    posApi: posApi,
+                    session: session,
                   ),
                 ),
-              ).then((_) => _load()),
+              ).then((_) => c.load()),
               borderRadius: BorderRadius.circular(14),
               child: Container(
                 margin: const EdgeInsets.only(bottom: 12),
@@ -858,8 +887,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 ),
                 child: Row(
                   children: [
-                    const Icon(
-                      Icons.notifications_active_rounded,
+                    const AppIcon(
+                      HugeIcons.strokeRoundedNotification02,
                       color: PosTheme.amber,
                       size: 20,
                     ),
@@ -869,7 +898,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            _remindersPayload!.reminders
+                            c.remindersPayload!.reminders
                                     .where((r) => r.status == 'PENDING')
                                     .firstOrNull
                                     ?.title ??
@@ -883,7 +912,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                             ),
                           ),
                           Text(
-                            '${_remindersPayload!.reminders.where((r) => r.status == 'PENDING').length} pending notice(s) • ${_remindersPayload!.subscriptionAlert?.planName ?? "Plan"}',
+                            '${c.remindersPayload!.reminders.where((r) => r.status == 'PENDING').length} pending notice(s) • ${c.remindersPayload!.subscriptionAlert?.planName ?? "Plan"}',
                             style: const TextStyle(
                               fontSize: 11,
                               color: PosTheme.slate,
@@ -892,7 +921,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         ],
                       ),
                     ),
-                    const Icon(Icons.chevron_right_rounded, color: PosTheme.amber),
+                    const AppIcon(HugeIcons.strokeRoundedArrowRight01, color: PosTheme.amber),
                   ],
                 ),
               ),
@@ -914,39 +943,39 @@ class _DashboardScreenState extends State<DashboardScreen> {
           _ResponsiveTileGrid(
             children: [
               _LaunchTile(
-                icon: Icons.receipt_long_rounded,
+                icon: HugeIcons.strokeRoundedReceiptDollar,
                 label: 'Today All Bills',
                 color: PosTheme.primary,
                 onTap: () => openTodayBills('ALL'),
               ),
               _LaunchTile(
-                icon: Icons.point_of_sale_rounded,
+                icon: HugeIcons.strokeRoundedInvoice01,
                 label: preset.isHospitality ? 'Quick Bill' : 'New Bill',
                 color: PosTheme.ink,
-                onTap: () => widget.onGoToBilling?.call(),
+                onTap: () => onGoToBilling?.call(),
               ),
               if (hasOrderFlow)
                 _LaunchTile(
-                  icon: Icons.list_alt_rounded,
+                  icon: HugeIcons.strokeRoundedListView,
                   label: 'Live Orders',
                   color: const Color(0xFFEA580C),
                   onTap: openLiveOrders,
                 ),
               if (feat.enableTablesKot)
                 _LaunchTile(
-                  icon: Icons.table_restaurant_rounded,
+                  icon: HugeIcons.strokeRoundedDiningTable,
                   label: isServiceJob ? 'Bays/Chairs' : 'Tables/KOT',
                   color: const Color(0xFFD97706),
                   onTap: () {
-                    if (widget.onGoToTables != null) {
-                      widget.onGoToTables!.call();
+                    if (onGoToTables != null) {
+                      onGoToTables!.call();
                     } else {
                       Navigator.push(
                         context,
                         MaterialPageRoute(
                           builder: (_) => TablesKotScreen(
-                            posApi: widget.posApi,
-                            session: widget.session,
+                            posApi: posApi,
+                            session: session,
                           ),
                         ),
                       );
@@ -955,66 +984,66 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 ),
               if (preset.isHospitality)
                 _LaunchTile(
-                  icon: Icons.qr_code_2_rounded,
+                  icon: HugeIcons.strokeRoundedQrCode,
                   label: 'Today QR Menu',
                   color: const Color(0xFF059669),
                   onTap: () => Navigator.push(
                     context,
                     MaterialPageRoute(
                       builder: (_) => TodayMenuScreen(
-                        posApi: widget.posApi,
-                        session: widget.session,
+                        posApi: posApi,
+                        session: session,
                       ),
                     ),
                   ),
                 ),
               if (feat.enableKdsKitchen || feat.enableOnlineOrders)
                 _LaunchTile(
-                  icon: Icons.soup_kitchen_rounded,
+                  icon: HugeIcons.strokeRoundedChefHat,
                   label: isServiceJob ? 'Job Queue' : 'Kitchen KDS',
                   color: const Color(0xFFE11D48),
                   onTap: () => Navigator.push(
                     context,
                     MaterialPageRoute(
                       builder: (_) => KitchenOrdersScreen(
-                        posApi: widget.posApi,
-                        session: widget.session,
+                        posApi: posApi,
+                        session: session,
                       ),
                     ),
                   ),
                 ),
               if (preset.isHospitality || feat.enableOnlineOrders)
                 _LaunchTile(
-                  icon: Icons.delivery_dining_rounded,
+                  icon: HugeIcons.strokeRoundedDeliveryTruck01,
                   label: 'Swiggy/Zomato',
                   color: const Color(0xFFEA580C),
                   onTap: () => Navigator.push(
                     context,
                     MaterialPageRoute(
                       builder: (_) => SwiggyZomatoScreen(
-                        posApi: widget.posApi,
-                        session: widget.session,
-                        onStoreUpdated: widget.onStoreUpdated,
+                        posApi: posApi,
+                        session: session,
+                        onStoreUpdated: onStoreUpdated,
                       ),
                     ),
                   ),
                 ),
               if (feat.enableVoiceBilling)
                 _LaunchTile(
-                  icon: Icons.mic_rounded,
+                  icon: HugeIcons.strokeRoundedMic01,
                   label: 'Voice Bill',
                   color: PosTheme.indigo,
-                  onTap: () => (widget.onOpenVoiceBill ?? widget.onGoToBilling)?.call(),
+                  onTap: () => (onOpenVoiceBill ?? onGoToBilling)?.call(),
                 ),
               if (feat.enableReturnExchange)
                 _LaunchTile(
-                  icon: Icons.assignment_return_rounded,
+                  icon: HugeIcons.strokeRoundedReturnRequest,
                   label: 'Returns',
                   color: PosTheme.amber,
                   onTap: () => Navigator.push(
                     context,
                     MaterialPageRoute(
-                      builder: (_) => ReturnExchangeScreen(posApi: widget.posApi, session: widget.session),
+                      builder: (_) => ReturnExchangeScreen(posApi: posApi, session: session),
                     ),
                   ),
                 ),
@@ -1041,56 +1070,56 @@ class _DashboardScreenState extends State<DashboardScreen> {
           _ResponsiveTileGrid(
             children: [
               _LaunchTile(
-                icon: preset.isHospitality ? Icons.restaurant_menu_rounded : Icons.inventory_2_rounded,
+                icon: preset.isHospitality ? HugeIcons.strokeRoundedRestaurant01 : HugeIcons.strokeRoundedPackage,
                 label: preset.isHospitality ? 'Menu / Thali' : 'Stock / Catalog',
                 color: const Color(0xFF0284C7),
-                onTap: widget.onGoToStock,
+                onTap: onGoToStock,
               ),
               if (!preset.isHospitality &&
                   (feat.hasExpiryBatch ||
                       (!feat.isServiceIndustry &&
                           store?.businessCategoryCode != 'RESTAURANT_CAFE')))
                 _LaunchTile(
-                  icon: Icons.notifications_active_rounded,
+                  icon: HugeIcons.strokeRoundedNotification02,
                   label: 'Alerts ($alertTotal)',
                   color: PosTheme.danger,
                   onTap: () => Navigator.push(
                     context,
                     MaterialPageRoute(
                       builder: (_) => AlertsScreen(
-                        posApi: widget.posApi,
-                        session: widget.session,
+                        posApi: posApi,
+                        session: session,
                       ),
                     ),
                   ),
                 ),
               if (feat.enablePurchases)
                 _LaunchTile(
-                  icon: Icons.local_shipping_rounded,
+                  icon: HugeIcons.strokeRoundedDeliveryTruck01,
                   label: 'Purchases',
                   color: const Color(0xFF0369A1),
                   onTap: () => Navigator.push(
                     context,
                     MaterialPageRoute(
-                      builder: (_) => PurchasesScreen(posApi: widget.posApi, session: widget.session),
+                      builder: (_) => PurchasesScreen(posApi: posApi, session: session),
                     ),
                   ),
                 ),
               if (feat.enableExpenses)
                 _LaunchTile(
-                  icon: Icons.account_balance_wallet_rounded,
+                  icon: HugeIcons.strokeRoundedWallet01,
                   label: 'Cashbook',
                   color: const Color(0xFF059669),
                   onTap: () => Navigator.push(
                     context,
                     MaterialPageRoute(
-                      builder: (_) => ExpensesScreen(posApi: widget.posApi, session: widget.session),
+                      builder: (_) => ExpensesScreen(posApi: posApi, session: session),
                     ),
                   ),
                 ),
               if (feat.enableCreditLedger)
                 _LaunchTile(
-                  icon: Icons.menu_book_rounded,
+                  icon: HugeIcons.strokeRoundedBookOpen01,
                   label: 'Parties / Due',
                   color: const Color(0xFF0F766E),
                   onTap: () => Navigator.push(
@@ -1102,33 +1131,33 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           backgroundColor: PosTheme.ink,
                           foregroundColor: Colors.white,
                         ),
-                        body: LedgerScreen(posApi: widget.posApi, session: widget.session),
+                        body: LedgerScreen(posApi: posApi, session: session),
                       ),
                     ),
                   ),
                 ),
               _LaunchTile(
-                icon: Icons.analytics_rounded,
+                icon: HugeIcons.strokeRoundedAnalytics01,
                 label: 'GST & P&L',
                 color: const Color(0xFF7C3AED),
                 onTap: () => Navigator.push(
                   context,
                   MaterialPageRoute(
-                    builder: (_) => ReportsScreen(posApi: widget.posApi, session: widget.session),
+                    builder: (_) => ReportsScreen(posApi: posApi, session: session),
                   ),
                 ),
               ),
               if (feat.enableCrmLoyalty)
                 _LaunchTile(
-                  icon: Icons.loyalty_rounded,
+                  icon: HugeIcons.strokeRoundedLoyaltyCard,
                   label: 'CRM & Offers',
                   color: const Color(0xFFC026D3),
                   onTap: () => Navigator.push(
                     context,
                     MaterialPageRoute(
                       builder: (_) => CrmShiftScreen(
-                        posApi: widget.posApi,
-                        session: widget.session,
+                        posApi: posApi,
+                        session: session,
                         initialTab: 0,
                       ),
                     ),
@@ -1136,87 +1165,87 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 ),
               if (feat.enableShiftClose)
                 _LaunchTile(
-                  icon: Icons.lock_clock_rounded,
+                  icon: HugeIcons.strokeRoundedSquareLockCheck01,
                   label: 'Day Close',
                   color: const Color(0xFF334155),
                   onTap: () => Navigator.push(
                     context,
                     MaterialPageRoute(
                       builder: (_) => CrmShiftScreen(
-                        posApi: widget.posApi,
-                        session: widget.session,
+                        posApi: posApi,
+                        session: session,
                         initialTab: 1,
                       ),
                     ),
                   ),
                 ),
               _LaunchTile(
-                icon: Icons.alarm_on_rounded,
+                icon: HugeIcons.strokeRoundedAlarmClock,
                 label: 'Reminders',
                 color: const Color(0xFF0284C7),
                 onTap: () => Navigator.push(
                   context,
                   MaterialPageRoute(
-                    builder: (_) => RemindersScreen(posApi: widget.posApi, session: widget.session),
+                    builder: (_) => RemindersScreen(posApi: posApi, session: session),
                   ),
-                ).then((_) => _load()),
+                ).then((_) => c.load()),
               ),
-              if (widget.session.isManagerOrOwner) ...[
+              if (session.isManagerOrOwner) ...[
                 if (feat.enableRecipes)
                   _LaunchTile(
-                    icon: Icons.science_rounded,
+                    icon: HugeIcons.strokeRoundedTestTube01,
                     label: 'Recipes/BOM',
                     color: const Color(0xFF0D9488),
                     onTap: () => Navigator.push(
                       context,
                       MaterialPageRoute(
                         builder: (_) => RecipesScreen(
-                          posApi: widget.posApi,
-                          session: widget.session,
+                          posApi: posApi,
+                          session: session,
                         ),
                       ),
                     ),
                   ),
                 _LaunchTile(
-                  icon: Icons.groups_rounded,
+                  icon: HugeIcons.strokeRoundedUserGroup,
                   label: 'Staff Roles',
                   color: const Color(0xFF059669),
                   onTap: () => Navigator.push(
                     context,
                     MaterialPageRoute(
                       builder: (_) => StaffManagementScreen(
-                        posApi: widget.posApi,
-                        session: widget.session,
+                        posApi: posApi,
+                        session: session,
                       ),
                     ),
                   ),
                 ),
                 _LaunchTile(
-                  icon: Icons.settings_applications_rounded,
+                  icon: HugeIcons.strokeRoundedSettings02,
                   label: 'Settings & WA',
                   color: const Color(0xFF4F46E5),
                   onTap: () => Navigator.push(
                     context,
                     MaterialPageRoute(
                       builder: (_) => StoreSettingsScreen(
-                        posApi: widget.posApi,
-                        session: widget.session,
-                        onStoreUpdated: (st) => widget.onStoreUpdated?.call(st),
+                        posApi: posApi,
+                        session: session,
+                        onStoreUpdated: (st) => onStoreUpdated?.call(st),
                       ),
                     ),
                   ),
                 ),
                 _LaunchTile(
-                  icon: Icons.store_mall_directory_rounded,
+                  icon: HugeIcons.strokeRoundedStore01,
                   label: 'Logo/Brand',
                   color: PosTheme.ink,
                   onTap: () => Navigator.push(
                     context,
                     MaterialPageRoute(
                       builder: (_) => ProfileBrandingScreen(
-                        posApi: widget.posApi,
-                        session: widget.session,
-                        onStoreUpdated: (st) => widget.onStoreUpdated?.call(st),
+                        posApi: posApi,
+                        session: session,
+                        onStoreUpdated: (st) => onStoreUpdated?.call(st),
                       ),
                     ),
                   ),
@@ -1234,7 +1263,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   label: 'Total Receivable Due',
                   value: formatInr(s.totalReceivableDue),
                   color: PosTheme.amber,
-                  icon: Icons.account_balance_wallet_outlined,
+                  icon: HugeIcons.strokeRoundedWallet01,
                 ),
               ),
               const SizedBox(width: 10),
@@ -1243,7 +1272,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   label: "Today's GST Tax",
                   value: formatInr(s.todayTax),
                   color: PosTheme.emerald,
-                  icon: Icons.percent_rounded,
+                  icon: HugeIcons.strokeRoundedPercent,
                 ),
               ),
             ],
@@ -1256,8 +1285,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   label: preset.isHospitality ? 'Menu & Thali Items' : 'Active Products',
                   value: '${s.totalProducts}',
                   color: PosTheme.ink,
-                  icon: preset.isHospitality ? Icons.restaurant_menu_rounded : Icons.inventory_2_outlined,
-                  onTap: widget.onGoToStock,
+                  icon: preset.isHospitality ? HugeIcons.strokeRoundedRestaurant01 : HugeIcons.strokeRoundedPackage,
+                  onTap: onGoToStock,
                 ),
               ),
               if (!preset.isHospitality) ...[
@@ -1267,8 +1296,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     label: 'Low / Out Stock',
                     value: '${s.lowStockProducts.length}',
                     color: PosTheme.amber,
-                    icon: Icons.warning_amber_rounded,
-                    onTap: widget.onGoToStock,
+                    icon: HugeIcons.strokeRoundedAlert02,
+                    onTap: onGoToStock,
                   ),
                 ),
               ],
@@ -1289,7 +1318,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   ),
                 ),
                 TextButton(
-                  onPressed: widget.onGoToStock,
+                  onPressed: onGoToStock,
                   child: const Text('Restock →'),
                 ),
               ],
@@ -1305,7 +1334,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   return ListTile(
                     dense: true,
                     leading: ProductThumbnail(
-                      serverUrl: widget.session.serverUrl,
+                      serverUrl: session.serverUrl,
                       imageUrl: p.imageUrl,
                       size: 38,
                       borderRadius: 9,
@@ -1334,10 +1363,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ],
 
           if (!preset.isHospitality &&
-              _alerts != null &&
-              (_alerts!.expiredCount > 0 ||
-                  _alerts!.expiringSoonCount > 0 ||
-                  _alerts!.deadStockCount > 0)) ...[
+              c.alerts != null &&
+              (c.alerts!.expiredCount > 0 ||
+                  c.alerts!.expiringSoonCount > 0 ||
+                  c.alerts!.deadStockCount > 0)) ...[
             const SizedBox(height: 16),
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -1355,8 +1384,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     context,
                     MaterialPageRoute(
                       builder: (_) => AlertsScreen(
-                        posApi: widget.posApi,
-                        session: widget.session,
+                        posApi: posApi,
+                        session: session,
                       ),
                     ),
                   ),
@@ -1379,18 +1408,18 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     runSpacing: 6,
                     children: [
                       Chip(
-                        avatar: const Icon(Icons.event_busy_rounded, size: 15, color: PosTheme.danger),
+                        avatar: const AppIcon(HugeIcons.strokeRoundedCalendarBlock01, size: 15, color: PosTheme.danger),
                         label: Text(
-                          'Expiring ≤25d: ${_alerts!.expiredCount + _alerts!.expiringSoonCount}',
+                          'Expiring ≤25d: ${c.alerts!.expiredCount + c.alerts!.expiringSoonCount}',
                           style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
                         ),
                         backgroundColor: PosTheme.dangerSoft,
                         side: BorderSide.none,
                       ),
                       Chip(
-                        avatar: const Icon(Icons.inventory_2_outlined, size: 15, color: PosTheme.indigo),
+                        avatar: const AppIcon(HugeIcons.strokeRoundedPackage, size: 15, color: PosTheme.indigo),
                         label: Text(
-                          'Not Selling: ${_alerts!.deadStockCount} (${formatInr(_alerts!.totalDeadStockValue)})',
+                          'Not Selling: ${c.alerts!.deadStockCount} (${formatInr(c.alerts!.totalDeadStockValue)})',
                           style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
                         ),
                         backgroundColor: const Color(0xFFEEF2FF),
@@ -1398,11 +1427,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       ),
                     ],
                   ),
-                  for (final ex in [..._alerts!.expired, ..._alerts!.expiringSoon].take(3))
+                  for (final ex in [...c.alerts!.expired, ...c.alerts!.expiringSoon].take(3))
                     ListTile(
                       dense: true,
                       contentPadding: EdgeInsets.zero,
-                      leading: const Icon(Icons.schedule_rounded, size: 18, color: PosTheme.danger),
+                      leading: const AppIcon(HugeIcons.strokeRoundedClock01, size: 18, color: PosTheme.danger),
                       title: Text(ex.name, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
                       subtitle: Text(
                         'Stock: ${formatQtyClean(ex.stockQty)} ${ex.unit}',
@@ -1413,11 +1442,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: PosTheme.danger),
                       ),
                     ),
-                  for (final ds in _alerts!.deadStock.take(2))
+                  for (final ds in c.alerts!.deadStock.take(2))
                     ListTile(
                       dense: true,
                       contentPadding: EdgeInsets.zero,
-                      leading: const Icon(Icons.pause_circle_outline_rounded, size: 18, color: PosTheme.indigo),
+                      leading: const AppIcon(HugeIcons.strokeRoundedPauseCircle, size: 18, color: PosTheme.indigo),
                       title: Text(ds.name, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
                       subtitle: const Text(
                         'Slow / Non-selling item',
@@ -1433,8 +1462,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
             ),
           ],
 
-          if (_remindersPayload != null &&
-              _remindersPayload!.reminders
+          if (c.remindersPayload != null &&
+              c.remindersPayload!.reminders
                   .where((r) => r.type == 'PAYMENT_DUE' && r.status == 'PENDING')
                   .isNotEmpty) ...[
             const SizedBox(height: 16),
@@ -1454,8 +1483,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     context,
                     MaterialPageRoute(
                       builder: (_) => RemindersScreen(
-                        posApi: widget.posApi,
-                        session: widget.session,
+                        posApi: posApi,
+                        session: session,
                       ),
                     ),
                   ),
@@ -1470,13 +1499,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 border: Border.all(color: PosTheme.amber.withValues(alpha: 0.5)),
               ),
               child: Column(
-                children: _remindersPayload!.reminders
+                children: c.remindersPayload!.reminders
                     .where((r) => r.type == 'PAYMENT_DUE' && r.status == 'PENDING')
                     .take(4)
                     .map(
                       (r) => ListTile(
                         dense: true,
-                        leading: const Icon(Icons.notifications_active_rounded, color: PosTheme.amber, size: 20),
+                        leading: const AppIcon(HugeIcons.strokeRoundedNotification02, color: PosTheme.amber, size: 20),
                         title: Text(
                           r.title,
                           style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5),
@@ -1507,7 +1536,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 ),
               ),
               TextButton(
-                onPressed: widget.onGoToBills,
+                onPressed: onGoToBills,
                 child: const Text('All Bills →'),
               ),
             ],
@@ -1530,7 +1559,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         onTap: () => ReceiptSheet.show(
                           context,
                           invoice: inv,
-                          fallbackStore: widget.session.store,
+                          fallbackStore: session.store,
                         ),
                         title: Text(
                           '#${inv.invoiceNo} • ${inv.customerName}',
@@ -1619,7 +1648,7 @@ class _QuickPillCard extends StatelessWidget {
     required this.onTap,
   });
 
-  final IconData icon;
+  final AppIconData icon;
   final String label;
   final String value;
   final Color color;
@@ -1640,7 +1669,7 @@ class _QuickPillCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Icon(icon, size: 17, color: color),
+            AppIcon(icon, size: 17, color: color),
             const SizedBox(height: 5),
             FittedBox(
               fit: BoxFit.scaleDown,
@@ -1676,7 +1705,7 @@ class _StatCard extends StatelessWidget {
   final String label;
   final String value;
   final Color color;
-  final IconData icon;
+  final AppIconData icon;
   final VoidCallback? onTap;
 
   @override
@@ -1694,7 +1723,7 @@ class _StatCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Icon(icon, color: color, size: 20),
+            AppIcon(icon, color: color, size: 20),
             const SizedBox(height: 8),
             FittedBox(
               fit: BoxFit.scaleDown,
@@ -1729,7 +1758,7 @@ class _LaunchTile extends StatelessWidget {
     required this.onTap,
   });
 
-  final IconData icon;
+  final AppIconData icon;
   final String label;
   final Color color;
   final VoidCallback onTap;
@@ -1755,7 +1784,7 @@ class _LaunchTile extends StatelessWidget {
                 color: color.withValues(alpha: 0.1),
                 borderRadius: BorderRadius.circular(10),
               ),
-              child: Icon(icon, color: color, size: 20),
+              child: AppIcon(icon, color: color, size: 20),
             ),
             const SizedBox(height: 5),
             Flexible(

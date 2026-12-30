@@ -1,15 +1,18 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:get/get.dart';
+import 'package:hugeicons/hugeicons.dart';
 
 import '../models/pos_models.dart';
 import '../services/pos_api.dart';
 import '../theme/pos_theme.dart';
+import '../utils/app_toast.dart';
+import '../widgets/app_icon.dart';
 import '../widgets/pos_form_sheet.dart';
 
-class LedgerScreen extends StatefulWidget {
-  const LedgerScreen({
-    super.key,
+class LedgerController extends GetxController {
+  LedgerController({
     required this.posApi,
     required this.session,
   });
@@ -17,79 +20,92 @@ class LedgerScreen extends StatefulWidget {
   final PosApi posApi;
   final UserSession session;
 
-  @override
-  State<LedgerScreen> createState() => _LedgerScreenState();
-}
-
-class _LedgerScreenState extends State<LedgerScreen> {
-  final _searchCtrl = TextEditingController();
+  final searchCtrl = TextEditingController();
   Timer? _debounce;
 
-  List<PosCustomer> _customers = [];
-  double _totalReceivable = 0;
-  int _dueCount = 0;
-  String _filter = 'ALL';
-  bool _loading = true;
-  String? _error;
+  List<PosCustomer> customers = [];
+  double totalReceivable = 0;
+  int dueCount = 0;
+  String filter = 'ALL';
+  bool loading = true;
+  String? error;
 
   @override
-  void initState() {
-    super.initState();
-    final cached = widget.posApi.offlineSync.snapshot?.customers;
+  void onInit() {
+    super.onInit();
+    final cached = posApi.offlineSync.snapshot?.customers;
     if (cached != null && cached.isNotEmpty) {
-      _customers = cached;
-      _totalReceivable = cached.fold(0.0, (s, c) => s + c.balanceDue);
-      _dueCount = cached.where((c) => c.balanceDue > 0).length;
-      _loading = false;
+      customers = cached;
+      totalReceivable = cached.fold(0.0, (s, c) => s + c.balanceDue);
+      dueCount = cached.where((c) => c.balanceDue > 0).length;
+      loading = false;
     }
-    _load();
+    load();
   }
 
   @override
-  void dispose() {
+  void onClose() {
     _debounce?.cancel();
-    _searchCtrl.dispose();
-    super.dispose();
+    searchCtrl.dispose();
+    super.onClose();
   }
 
-  Future<void> _load() async {
-    setState(() {
-      if (_customers.isEmpty) _loading = true;
-      _error = null;
-    });
+  void onSearchChanged(String _) {
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(milliseconds: 300), load);
+  }
+
+  void setFilter(String value) {
+    filter = value;
+    update();
+    load();
+  }
+
+  Future<void> load() async {
+    if (customers.isEmpty) loading = true;
+    error = null;
+    update();
     try {
-      final res = await widget.posApi.fetchCustomers(
-        widget.session,
-        q: _searchCtrl.text,
-        filter: _filter,
+      final res = await posApi.fetchCustomers(
+        session,
+        q: searchCtrl.text,
+        filter: filter,
       );
-      if (mounted) {
-        setState(() {
-          _customers = res.customers;
-          _totalReceivable = res.totalReceivable;
-          _dueCount = res.dueCount;
-        });
+      if (!isClosed) {
+        customers = res.customers;
+        totalReceivable = res.totalReceivable;
+        dueCount = res.dueCount;
+        update();
       }
     } on PosApiException catch (e) {
-      if (mounted) setState(() => _error = e.message);
+      if (!isClosed) {
+        error = e.message;
+        update();
+      }
     } catch (_) {
-      if (mounted) setState(() => _error = 'Failed to load Udhaar ledger.');
+      if (!isClosed) {
+        error = 'Failed to load Udhaar ledger.';
+        update();
+      }
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (!isClosed) {
+        loading = false;
+        update();
+      }
     }
   }
 
-  void _openAddCustomer() {
+  void openAddCustomer(BuildContext context) {
     final nameCtrl = TextEditingController();
     final phoneCtrl = TextEditingController();
     final dueCtrl = TextEditingController();
-    var saving = false;
+    final saving = false.obs;
 
     PosFormSheet.show<void>(
       context,
       title: 'Add Party / Customer',
       subtitle: 'Track bills, credit limits & Udhaar payments',
-      icon: Icons.person_add_rounded,
+      icon: HugeIcons.strokeRoundedUserAdd01,
       bodyBuilder: (ctx, _) => Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -111,252 +127,254 @@ class _LedgerScreenState extends State<LedgerScreen> {
           ),
         ],
       ),
-      footerBuilder: (ctx, setSheetState) => FilledButton(
-        style: FilledButton.styleFrom(backgroundColor: PosTheme.primary),
-        onPressed: saving
-            ? null
-            : () async {
-                if (nameCtrl.text.trim().isEmpty || phoneCtrl.text.trim().isEmpty) {
-                  return;
-                }
-                setSheetState(() => saving = true);
-                try {
-                  await widget.posApi.createCustomer(
-                    widget.session,
-                    name: nameCtrl.text,
-                    phone: phoneCtrl.text,
-                    openingDue: double.tryParse(dueCtrl.text.trim()) ?? 0,
-                  );
-                  if (ctx.mounted) Navigator.pop(ctx);
-                  _load();
-                } on PosApiException catch (e) {
-                  if (mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text(e.message), backgroundColor: PosTheme.danger),
-                    );
+      footerBuilder: (ctx, _) => Obx(
+        () => FilledButton(
+          style: FilledButton.styleFrom(backgroundColor: PosTheme.primary),
+          onPressed: saving.value
+              ? null
+              : () async {
+                  if (nameCtrl.text.trim().isEmpty || phoneCtrl.text.trim().isEmpty) {
+                    return;
                   }
-                } finally {
-                  if (ctx.mounted) setSheetState(() => saving = false);
-                }
-              },
-        child: Text(saving ? 'Saving...' : 'Save Customer Account'),
+                  saving.value = true;
+                  try {
+                    await posApi.createCustomer(
+                      session,
+                      name: nameCtrl.text,
+                      phone: phoneCtrl.text,
+                      openingDue: double.tryParse(dueCtrl.text.trim()) ?? 0,
+                    );
+                    if (ctx.mounted) Navigator.pop(ctx);
+                    load();
+                  } on PosApiException catch (e) {
+                    if (!isClosed) {
+                      AppToast.error(e.message);
+                    }
+                  } finally {
+                    saving.value = false;
+                  }
+                },
+          child: Text(saving.value ? 'Saving...' : 'Save Customer Account'),
+        ),
       ),
     );
   }
 
-  void _openCustomerDetail(PosCustomer customer) {
+  void openCustomerDetail(BuildContext context, PosCustomer customer) {
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (_) => _CustomerLedgerSheet(
-        posApi: widget.posApi,
-        session: widget.session,
+        posApi: posApi,
+        session: session,
         customer: customer,
-        onUpdated: _load,
+        onUpdated: load,
       ),
     );
   }
+}
+
+class LedgerScreen extends StatelessWidget {
+  const LedgerScreen({
+    super.key,
+    required this.posApi,
+    required this.session,
+  });
+
+  final PosApi posApi;
+  final UserSession session;
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: PosTheme.bg,
-      floatingActionButton: FloatingActionButton.extended(
-        backgroundColor: PosTheme.primary,
-        foregroundColor: Colors.white,
-        onPressed: _openAddCustomer,
-        icon: const Icon(Icons.person_add_rounded),
-        label: const Text('Add Customer'),
-      ),
-      body: Column(
-        children: [
-          Container(
-            color: Colors.white,
-            padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-            child: Column(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: PosTheme.ink,
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text(
-                            'TOTAL UDHAAR RECEIVABLE',
-                            style: TextStyle(
-                              color: Colors.white60,
-                              fontSize: 10,
-                              fontWeight: FontWeight.bold,
+    return GetBuilder<LedgerController>(
+      global: false,
+      init: LedgerController(posApi: posApi, session: session),
+      builder: (c) => Scaffold(
+        backgroundColor: PosTheme.bg,
+        floatingActionButton: FloatingActionButton.extended(
+          backgroundColor: PosTheme.primary,
+          foregroundColor: Colors.white,
+          onPressed: () => c.openAddCustomer(context),
+          icon: const AppIcon(HugeIcons.strokeRoundedUserAdd01),
+          label: const Text('Add Customer'),
+        ),
+        body: Column(
+          children: [
+            Container(
+              color: Colors.white,
+              padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+              child: Column(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: PosTheme.ink,
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'TOTAL UDHAAR RECEIVABLE',
+                              style: TextStyle(
+                                color: Colors.white60,
+                                fontSize: 10,
+                                fontWeight: FontWeight.bold,
+                              ),
                             ),
-                          ),
-                          Text(
-                            formatInr(_totalReceivable),
-                            style: const TextStyle(
-                              color: Color(0xFFFCA5A5),
-                              fontSize: 22,
-                              fontWeight: FontWeight.w900,
+                            Text(
+                              formatInr(c.totalReceivable),
+                              style: const TextStyle(
+                                color: Color(0xFFFCA5A5),
+                                fontSize: 22,
+                                fontWeight: FontWeight.w900,
+                              ),
                             ),
-                          ),
-                        ],
-                      ),
-                      Text(
-                        '$_dueCount Due Accounts',
-                        style: const TextStyle(
-                          color: Colors.white70,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
+                          ],
                         ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: _searchCtrl,
-                  onChanged: (_) {
-                    _debounce?.cancel();
-                    _debounce = Timer(const Duration(milliseconds: 300), _load);
-                  },
-                  decoration: InputDecoration(
-                    hintText: 'Search customer name or mobile...',
-                    prefixIcon: const Icon(Icons.search_rounded, size: 20),
-                    isDense: true,
-                    filled: true,
-                    fillColor: PosTheme.bg,
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                      borderSide: const BorderSide(color: PosTheme.border),
+                        Text(
+                          '${c.dueCount} Due Accounts',
+                          style: const TextStyle(
+                            color: Colors.white70,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    _Chip('All', _filter == 'ALL', () {
-                      setState(() => _filter = 'ALL');
-                      _load();
-                    }),
-                    const SizedBox(width: 6),
-                    _Chip('Due Only', _filter == 'DUE', () {
-                      setState(() => _filter = 'DUE');
-                      _load();
-                    }),
-                    const SizedBox(width: 6),
-                    _Chip('Settled', _filter == 'SETTLED', () {
-                      setState(() => _filter = 'SETTLED');
-                      _load();
-                    }),
-                  ],
-                ),
-              ],
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: c.searchCtrl,
+                    onChanged: c.onSearchChanged,
+                    decoration: InputDecoration(
+                      hintText: 'Search customer name or mobile...',
+                      prefixIcon: const AppIcon(HugeIcons.strokeRoundedSearch01, size: 20),
+                      isDense: true,
+                      filled: true,
+                      fillColor: PosTheme.bg,
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: const BorderSide(color: PosTheme.border),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      _Chip('All', c.filter == 'ALL', () => c.setFilter('ALL')),
+                      const SizedBox(width: 6),
+                      _Chip('Due Only', c.filter == 'DUE', () => c.setFilter('DUE')),
+                      const SizedBox(width: 6),
+                      _Chip('Settled', c.filter == 'SETTLED', () => c.setFilter('SETTLED')),
+                    ],
+                  ),
+                ],
+              ),
             ),
-          ),
-          Expanded(
-            child: RefreshIndicator(
-              onRefresh: _load,
-              child: _loading
-                  ? const Center(
-                      child: CircularProgressIndicator(color: PosTheme.primary),
-                    )
-                  : _error != null
-                  ? Center(child: Text(_error!))
-                  : ListView.separated(
-                      padding: const EdgeInsets.fromLTRB(12, 10, 12, 84),
-                      itemCount: _customers.length,
-                      separatorBuilder: (_, _) => const SizedBox(height: 8),
-                      itemBuilder: (_, idx) {
-                        final c = _customers[idx];
-                        return InkWell(
-                          onTap: () => _openCustomerDetail(c),
-                          borderRadius: BorderRadius.circular(14),
-                          child: Container(
-                            padding: const EdgeInsets.all(12),
-                            decoration: BoxDecoration(
-                              color: Colors.white,
-                              borderRadius: BorderRadius.circular(14),
-                              border: Border.all(color: PosTheme.border),
-                            ),
-                            child: Row(
-                              children: [
-                                CircleAvatar(
-                                  backgroundColor: c.balanceDue > 0
-                                      ? const Color(0xFFFEE2E2)
-                                      : PosTheme.emeraldSoft,
-                                  child: Text(
-                                    c.name.isNotEmpty
-                                        ? c.name[0].toUpperCase()
-                                        : 'C',
-                                    style: TextStyle(
-                                      fontWeight: FontWeight.bold,
-                                      color: c.balanceDue > 0
-                                          ? PosTheme.danger
-                                          : PosTheme.emerald,
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 10),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        c.name,
-                                        style: const TextStyle(
-                                          fontWeight: FontWeight.w700,
-                                          fontSize: 14,
-                                        ),
-                                      ),
-                                      Text(
-                                        '${c.phone}  •  ${c.invoiceCount} bills',
-                                        style: const TextStyle(
-                                          color: PosTheme.muted,
-                                          fontSize: 11.5,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                Column(
-                                  crossAxisAlignment: CrossAxisAlignment.end,
-                                  children: [
-                                    Text(
-                                      c.balanceDue > 0
-                                          ? formatInr(c.balanceDue)
-                                          : 'Settled ✓',
+            Expanded(
+              child: RefreshIndicator(
+                onRefresh: c.load,
+                child: c.loading
+                    ? const Center(
+                        child: CircularProgressIndicator(color: PosTheme.primary),
+                      )
+                    : c.error != null
+                    ? Center(child: Text(c.error!))
+                    : ListView.separated(
+                        padding: const EdgeInsets.fromLTRB(12, 10, 12, 84),
+                        itemCount: c.customers.length,
+                        separatorBuilder: (_, _) => const SizedBox(height: 8),
+                        itemBuilder: (_, idx) {
+                          final cust = c.customers[idx];
+                          return InkWell(
+                            onTap: () => c.openCustomerDetail(context, cust),
+                            borderRadius: BorderRadius.circular(14),
+                            child: Container(
+                              padding: const EdgeInsets.all(12),
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(color: PosTheme.border),
+                              ),
+                              child: Row(
+                                children: [
+                                  CircleAvatar(
+                                    backgroundColor: cust.balanceDue > 0
+                                        ? const Color(0xFFFEE2E2)
+                                        : PosTheme.emeraldSoft,
+                                    child: Text(
+                                      cust.name.isNotEmpty
+                                          ? cust.name[0].toUpperCase()
+                                          : 'C',
                                       style: TextStyle(
-                                        fontWeight: FontWeight.w900,
-                                        fontSize: 13.5,
-                                        color: c.balanceDue > 0
+                                        fontWeight: FontWeight.bold,
+                                        color: cust.balanceDue > 0
                                             ? PosTheme.danger
                                             : PosTheme.emerald,
                                       ),
                                     ),
-                                    const Text(
-                                      'Tap to collect',
-                                      style: TextStyle(
-                                        color: PosTheme.muted,
-                                        fontSize: 10,
-                                      ),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          cust.name,
+                                          style: const TextStyle(
+                                            fontWeight: FontWeight.w700,
+                                            fontSize: 14,
+                                          ),
+                                        ),
+                                        Text(
+                                          '${cust.phone}  •  ${cust.invoiceCount} bills',
+                                          style: const TextStyle(
+                                            color: PosTheme.muted,
+                                            fontSize: 11.5,
+                                          ),
+                                        ),
+                                      ],
                                     ),
-                                  ],
-                                ),
-                              ],
+                                  ),
+                                  Column(
+                                    crossAxisAlignment: CrossAxisAlignment.end,
+                                    children: [
+                                      Text(
+                                        cust.balanceDue > 0
+                                            ? formatInr(cust.balanceDue)
+                                            : 'Settled ✓',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w900,
+                                          fontSize: 13.5,
+                                          color: cust.balanceDue > 0
+                                              ? PosTheme.danger
+                                              : PosTheme.emerald,
+                                        ),
+                                      ),
+                                      const Text(
+                                        'Tap to collect',
+                                        style: TextStyle(
+                                          color: PosTheme.muted,
+                                          fontSize: 10,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ),
                             ),
-                          ),
-                        );
-                      },
-                    ),
+                          );
+                        },
+                      ),
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -381,12 +399,103 @@ class _Chip extends StatelessWidget {
       ),
       selected: selected,
       selectedColor: PosTheme.ink,
+      checkmarkColor: Colors.white,
       onSelected: (_) => onTap(),
     );
   }
 }
 
-class _CustomerLedgerSheet extends StatefulWidget {
+class _CustomerLedgerSheetController extends GetxController {
+  _CustomerLedgerSheetController({
+    required this.posApi,
+    required this.session,
+    required this.customer,
+    required this.onUpdated,
+  });
+
+  final PosApi posApi;
+  final UserSession session;
+  final PosCustomer customer;
+  final VoidCallback onUpdated;
+
+  final amtCtrl = TextEditingController();
+  final noteCtrl = TextEditingController();
+  String mode = 'CASH';
+  bool loading = true;
+  bool saving = false;
+  late PosCustomer cust;
+  List<LedgerEntryModel> entries = [];
+
+  @override
+  void onInit() {
+    super.onInit();
+    cust = customer;
+    amtCtrl.text = cust.balanceDue > 0 ? cust.balanceDue.toStringAsFixed(0) : '';
+    load();
+  }
+
+  @override
+  void onClose() {
+    amtCtrl.dispose();
+    noteCtrl.dispose();
+    super.onClose();
+  }
+
+  void setMode(String value) {
+    mode = value;
+    update();
+  }
+
+  Future<void> load() async {
+    loading = true;
+    update();
+    try {
+      final res = await posApi.fetchCustomerLedger(session, cust.id);
+      if (!isClosed) {
+        cust = res.customer;
+        entries = res.entries;
+        update();
+      }
+    } finally {
+      if (!isClosed) {
+        loading = false;
+        update();
+      }
+    }
+  }
+
+  Future<void> collectPayment() async {
+    final amt = double.tryParse(amtCtrl.text.trim()) ?? 0;
+    if (amt <= 0) return;
+    saving = true;
+    update();
+    try {
+      await posApi.recordCustomerPayment(
+        session,
+        customerId: cust.id,
+        amount: amt,
+        paymentMode: mode,
+        type: 'CREDIT',
+        note: noteCtrl.text.trim(),
+      );
+      onUpdated();
+      await load();
+      amtCtrl.clear();
+      noteCtrl.clear();
+    } on PosApiException catch (e) {
+      if (!isClosed) {
+        AppToast.show(e.message);
+      }
+    } finally {
+      if (!isClosed) {
+        saving = false;
+        update();
+      }
+    }
+  }
+}
+
+class _CustomerLedgerSheet extends StatelessWidget {
   const _CustomerLedgerSheet({
     required this.posApi,
     required this.session,
@@ -400,274 +509,211 @@ class _CustomerLedgerSheet extends StatefulWidget {
   final VoidCallback onUpdated;
 
   @override
-  State<_CustomerLedgerSheet> createState() => _CustomerLedgerSheetState();
-}
-
-class _CustomerLedgerSheetState extends State<_CustomerLedgerSheet> {
-  final _amtCtrl = TextEditingController();
-  final _noteCtrl = TextEditingController();
-  String _mode = 'CASH';
-  bool _loading = true;
-  bool _saving = false;
-  late PosCustomer _cust;
-  List<LedgerEntryModel> _entries = [];
-
-  @override
-  void initState() {
-    super.initState();
-    _cust = widget.customer;
-    _amtCtrl.text =
-        _cust.balanceDue > 0 ? _cust.balanceDue.toStringAsFixed(0) : '';
-    _load();
-  }
-
-  @override
-  void dispose() {
-    _amtCtrl.dispose();
-    _noteCtrl.dispose();
-    super.dispose();
-  }
-
-  Future<void> _load() async {
-    setState(() => _loading = true);
-    try {
-      final res = await widget.posApi.fetchCustomerLedger(
-        widget.session,
-        _cust.id,
-      );
-      if (mounted) {
-        setState(() {
-          _cust = res.customer;
-          _entries = res.entries;
-        });
-      }
-    } finally {
-      if (mounted) setState(() => _loading = false);
-    }
-  }
-
-  Future<void> _collectPayment() async {
-    final amt = double.tryParse(_amtCtrl.text.trim()) ?? 0;
-    if (amt <= 0) return;
-    setState(() => _saving = true);
-    try {
-      await widget.posApi.recordCustomerPayment(
-        widget.session,
-        customerId: _cust.id,
-        amount: amt,
-        paymentMode: _mode,
-        type: 'CREDIT',
-        note: _noteCtrl.text.trim(),
-      );
-      widget.onUpdated();
-      await _load();
-      _amtCtrl.clear();
-      _noteCtrl.clear();
-    } on PosApiException catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(e.message)),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _saving = false);
-    }
-  }
-
-  @override
   Widget build(BuildContext context) {
-    return DraggableScrollableSheet(
-      initialChildSize: 0.85,
-      minChildSize: 0.5,
-      maxChildSize: 0.95,
-      builder: (_, ctrl) {
-        return Container(
-          decoration: const BoxDecoration(
-            color: PosTheme.bg,
-            borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-          ),
-          child: Column(
-            children: [
-              Container(
-                padding: const EdgeInsets.fromLTRB(18, 14, 10, 14),
-                decoration: const BoxDecoration(
-                  color: PosTheme.ink,
-                  borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-                ),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            _cust.name,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 16,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                          Text(
-                            '${_cust.phone}  •  Due: ${formatInr(_cust.balanceDue)}',
-                            style: const TextStyle(
-                              color: Color(0xFFFCA5A5),
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    IconButton(
-                      onPressed: () => Navigator.pop(context),
-                      icon: const Icon(Icons.close, color: Colors.white70),
-                    ),
-                  ],
-                ),
-              ),
-              Expanded(
-                child: ListView(
-                  controller: ctrl,
-                  padding: const EdgeInsets.all(14),
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(14),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(color: PosTheme.border),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          const Text(
-                            'Collect Payment',
-                            style: TextStyle(fontWeight: FontWeight.w800),
-                          ),
-                          const SizedBox(height: 8),
-                          Row(
-                            children: [
-                              Expanded(
-                                child: TextField(
-                                  controller: _amtCtrl,
-                                  keyboardType: TextInputType.number,
-                                  decoration: const InputDecoration(
-                                    labelText: 'Amount Received ₹',
-                                    isDense: true,
-                                    border: OutlineInputBorder(),
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              DropdownButton<String>(
-                                value: _mode,
-                                items: const ['CASH', 'UPI', 'CARD']
-                                    .map(
-                                      (m) => DropdownMenuItem(
-                                        value: m,
-                                        child: Text(m),
-                                      ),
-                                    )
-                                    .toList(),
-                                onChanged: (v) {
-                                  if (v != null) setState(() => _mode = v);
-                                },
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 8),
-                          TextField(
-                            controller: _noteCtrl,
-                            decoration: const InputDecoration(
-                              labelText: 'Note (optional)',
-                              isDense: true,
-                              border: OutlineInputBorder(),
-                            ),
-                          ),
-                          const SizedBox(height: 10),
-                          FilledButton(
-                            style: FilledButton.styleFrom(
-                              backgroundColor: PosTheme.emerald,
-                            ),
-                            onPressed: _saving ? null : _collectPayment,
-                            child: Text(
-                              _saving ? 'Saving...' : 'Record Payment',
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 14),
-                    const Text(
-                      'Ledger History',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w800,
-                        fontSize: 14,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    if (_loading)
-                      const Center(child: CircularProgressIndicator())
-                    else
-                      ..._entries.map(
-                        (e) => Card(
-                          margin: const EdgeInsets.only(bottom: 6),
-                          child: ListTile(
-                            dense: true,
-                            leading: Icon(
-                              e.type == 'CREDIT'
-                                  ? Icons.arrow_downward_rounded
-                                  : Icons.arrow_upward_rounded,
-                              color: e.type == 'CREDIT'
-                                  ? PosTheme.emerald
-                                  : PosTheme.danger,
-                            ),
-                            title: Text(
-                              '${e.type == 'CREDIT' ? 'Payment' : 'Credit Bill'} • ${e.paymentMode}',
+    return GetBuilder<_CustomerLedgerSheetController>(
+      global: false,
+      init: _CustomerLedgerSheetController(
+        posApi: posApi,
+        session: session,
+        customer: customer,
+        onUpdated: onUpdated,
+      ),
+      builder: (c) => DraggableScrollableSheet(
+        initialChildSize: 0.85,
+        minChildSize: 0.5,
+        maxChildSize: 0.95,
+        builder: (_, ctrl) {
+          return Container(
+            decoration: const BoxDecoration(
+              color: PosTheme.bg,
+              borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+            ),
+            child: Column(
+              children: [
+                Container(
+                  padding: const EdgeInsets.fromLTRB(18, 14, 10, 14),
+                  decoration: const BoxDecoration(
+                    color: PosTheme.ink,
+                    borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              c.cust.name,
                               style: const TextStyle(
-                                fontWeight: FontWeight.w700,
-                                fontSize: 13,
+                                color: Colors.white,
+                                fontSize: 16,
+                                fontWeight: FontWeight.bold,
                               ),
                             ),
-                            subtitle: Text(
-                              e.invoiceNo != null
-                                  ? 'Bill #${e.invoiceNo}'
-                                  : (e.note ?? ''),
-                              style: const TextStyle(fontSize: 11),
+                            Text(
+                              '${c.cust.phone}  •  Due: ${formatInr(c.cust.balanceDue)}',
+                              style: const TextStyle(
+                                color: Color(0xFFFCA5A5),
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                              ),
                             ),
-                            trailing: Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              crossAxisAlignment: CrossAxisAlignment.end,
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        onPressed: () => Navigator.pop(context),
+                        icon: const AppIcon(
+                          HugeIcons.strokeRoundedCancel01,
+                          color: Colors.white70,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: ListView(
+                    controller: ctrl,
+                    padding: const EdgeInsets.all(14),
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(color: PosTheme.border),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            const Text(
+                              'Collect Payment',
+                              style: TextStyle(fontWeight: FontWeight.w800),
+                            ),
+                            const SizedBox(height: 8),
+                            Row(
                               children: [
-                                Text(
-                                  '${e.type == 'CREDIT' ? '-' : '+'}${formatInr(e.amount)}',
-                                  style: TextStyle(
-                                    fontWeight: FontWeight.w800,
-                                    color: e.type == 'CREDIT'
-                                        ? PosTheme.emerald
-                                        : PosTheme.danger,
+                                Expanded(
+                                  child: TextField(
+                                    controller: c.amtCtrl,
+                                    keyboardType: TextInputType.number,
+                                    decoration: const InputDecoration(
+                                      labelText: 'Amount Received ₹',
+                                      isDense: true,
+                                      border: OutlineInputBorder(),
+                                    ),
                                   ),
                                 ),
-                                Text(
-                                  'Bal ${formatInr(e.balanceAfter)}',
-                                  style: const TextStyle(
-                                    fontSize: 10,
-                                    color: PosTheme.muted,
-                                  ),
+                                const SizedBox(width: 8),
+                                DropdownButton<String>(
+                                  value: c.mode,
+                                  items: const ['CASH', 'UPI', 'CARD']
+                                      .map(
+                                        (m) => DropdownMenuItem(
+                                          value: m,
+                                          child: Text(m),
+                                        ),
+                                      )
+                                      .toList(),
+                                  onChanged: (v) {
+                                    if (v != null) c.setMode(v);
+                                  },
                                 ),
                               ],
                             ),
-                          ),
+                            const SizedBox(height: 8),
+                            TextField(
+                              controller: c.noteCtrl,
+                              decoration: const InputDecoration(
+                                labelText: 'Note (optional)',
+                                isDense: true,
+                                border: OutlineInputBorder(),
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            FilledButton(
+                              style: FilledButton.styleFrom(
+                                backgroundColor: PosTheme.emerald,
+                              ),
+                              onPressed: c.saving ? null : c.collectPayment,
+                              child: Text(
+                                c.saving ? 'Saving...' : 'Record Payment',
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                  ],
+                      const SizedBox(height: 14),
+                      const Text(
+                        'Ledger History',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 14,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      if (c.loading)
+                        const Center(child: CircularProgressIndicator())
+                      else
+                        ...c.entries.map(
+                          (e) => Card(
+                            margin: const EdgeInsets.only(bottom: 6),
+                            child: ListTile(
+                              dense: true,
+                              leading: AppIcon(
+                                e.type == 'CREDIT'
+                                    ? HugeIcons.strokeRoundedArrowDown01
+                                    : HugeIcons.strokeRoundedArrowUp01,
+                                color: e.type == 'CREDIT'
+                                    ? PosTheme.emerald
+                                    : PosTheme.danger,
+                              ),
+                              title: Text(
+                                '${e.type == 'CREDIT' ? 'Payment' : 'Credit Bill'} • ${e.paymentMode}',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 13,
+                                ),
+                              ),
+                              subtitle: Text(
+                                e.invoiceNo != null
+                                    ? 'Bill #${e.invoiceNo}'
+                                    : (e.note ?? ''),
+                                style: const TextStyle(fontSize: 11),
+                              ),
+                              trailing: Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                crossAxisAlignment: CrossAxisAlignment.end,
+                                children: [
+                                  Text(
+                                    '${e.type == 'CREDIT' ? '-' : '+'}${formatInr(e.amount)}',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w800,
+                                      color: e.type == 'CREDIT'
+                                          ? PosTheme.emerald
+                                          : PosTheme.danger,
+                                    ),
+                                  ),
+                                  Text(
+                                    'Bal ${formatInr(e.balanceAfter)}',
+                                    style: const TextStyle(
+                                      fontSize: 10,
+                                      color: PosTheme.muted,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
-              ),
-            ],
-          ),
-        );
-      },
+              ],
+            ),
+          );
+        },
+      ),
     );
   }
 }

@@ -1,6 +1,16 @@
 import 'package:flutter/material.dart';
+import 'package:get/get.dart';
+import 'package:hugeicons/hugeicons.dart';
 
 import '../theme/pos_theme.dart';
+import '../widgets/app_icon.dart';
+
+class _PosFormSheetController extends GetxController {
+  void setSheet(VoidCallback fn) {
+    fn();
+    if (!isClosed) update();
+  }
+}
 
 /// Polished, keyboard-safe modal bottom sheet wrapper for all Flutter POS forms.
 /// Replaces cramped AlertDialogs and ensures scrollable inputs + sticky actions.
@@ -9,7 +19,7 @@ class PosFormSheet {
     BuildContext context, {
     required String title,
     String? subtitle,
-    IconData icon = Icons.edit_note_rounded,
+    AppIconData icon = HugeIcons.strokeRoundedNoteEdit,
     Color accentColor = PosTheme.primaryBright,
     required Widget Function(
       BuildContext sheetContext,
@@ -25,8 +35,11 @@ class PosFormSheet {
       isScrollControlled: true,
       useSafeArea: true,
       backgroundColor: Colors.transparent,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setS) {
+      builder: (ctx) => GetBuilder<_PosFormSheetController>(
+        global: false,
+        init: _PosFormSheetController(),
+        builder: (c) {
+          void setS(VoidCallback fn) => c.setSheet(fn);
           final maxH = MediaQuery.sizeOf(ctx).height * 0.9;
           final bottomInset = MediaQuery.viewInsetsOf(ctx).bottom;
           return Padding(
@@ -54,7 +67,7 @@ class PosFormSheet {
                               color: Colors.white.withValues(alpha: 0.12),
                               borderRadius: BorderRadius.circular(10),
                             ),
-                            child: Icon(icon, color: accentColor, size: 20),
+                            child: AppIcon(icon, color: accentColor, size: 20),
                           ),
                           const SizedBox(width: 12),
                           Expanded(
@@ -84,7 +97,7 @@ class PosFormSheet {
                           ),
                           IconButton(
                             onPressed: () => Navigator.of(ctx).pop(),
-                            icon: const Icon(Icons.close_rounded, color: Colors.white70),
+                            icon: const AppIcon(HugeIcons.strokeRoundedCancel01, color: Colors.white70),
                           ),
                         ],
                       ),

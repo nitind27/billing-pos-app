@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:get/get.dart';
 
 import '../models/pos_models.dart';
 import '../services/pos_api.dart';
@@ -9,10 +10,12 @@ import '../theme/pos_theme.dart';
 import '../widgets/pos_form_sheet.dart';
 import '../widgets/product_thumbnail.dart';
 import 'receipt_sheet.dart';
+import '../utils/app_toast.dart';
+import 'package:hugeicons/hugeicons.dart';
+import '../widgets/app_icon.dart';
 
-class TablesKotScreen extends StatefulWidget {
-  const TablesKotScreen({
-    super.key,
+class TablesKotScreenController extends GetxController {
+  TablesKotScreenController({
     required this.posApi,
     required this.session,
   });
@@ -20,66 +23,60 @@ class TablesKotScreen extends StatefulWidget {
   final PosApi posApi;
   final UserSession session;
 
-  @override
-  State<TablesKotScreen> createState() => _TablesKotScreenState();
-}
-
-class _TablesKotScreenState extends State<TablesKotScreen> {
-  List<DiningTableModel> _tables = [];
-  List<TableBillModel> _tableBills = [];
-  List<PosProduct> _catalog = [];
-  bool _loading = true;
-  String? _error;
-  int _viewTab = 0; // 0 = Floor Tables, 1 = Customers & Bills List
-  String _areaFilter = 'ALL';
-  String _tableFilter = 'ALL';
-  String _customerQuery = '';
-  String? _paidBanner;
-  String? _newOrderNotice;
+  List<DiningTableModel> tables = [];
+  List<TableBillModel> tableBills = [];
+  List<PosProduct> catalog = [];
+  bool loading = true;
+  String? error;
+  int viewTab = 0; // 0 = Floor Tables, 1 = Customers & Bills List
+  String areaFilter = 'ALL';
+  String tableFilter = 'ALL';
+  String customerQuery = '';
+  String? paidBanner;
+  String? newOrderNotice;
   final Set<String> _seenKotIds = {};
   bool _firstLoadDone = false;
-  bool _settling = false;
+  bool settling = false;
   Timer? _liveTimer;
   StreamSubscription<StoreRealtimeEvent>? _realtimeSub;
 
   @override
-  void initState() {
-    super.initState();
-    _load();
+  void onInit() {
+    super.onInit();
+    load();
     _liveTimer = Timer.periodic(
       const Duration(seconds: 8),
-      (_) => _load(silent: true),
+      (_) => load(silent: true),
     );
-    _realtimeSub = widget.posApi.realtime.events.listen((ev) {
+    _realtimeSub = posApi.realtime.events.listen((ev) {
       if (ev.type == 'order' || ev.type == 'table' || ev.type == 'bill' || ev.type == 'sync') {
-        _load(silent: true);
+        load(silent: true);
       }
     });
   }
 
   @override
-  void dispose() {
+  void onClose() {
     _realtimeSub?.cancel();
     _liveTimer?.cancel();
-    super.dispose();
+    super.onClose();
   }
 
-  Future<void> _load({bool silent = false}) async {
+  Future<void> load({bool silent = false}) async {
     if (!silent) {
-      setState(() {
-        _loading = _tables.isEmpty;
-        _error = null;
-      });
+      loading = tables.isEmpty;
+      error = null;
+      if (!isClosed) update();
     }
     try {
       final results = await Future.wait([
-        widget.posApi.fetchTablesOverview(widget.session),
-        if (!silent || _catalog.isEmpty)
-          widget.posApi.fetchProducts(widget.session, limit: 250).then((r) => r.products)
+        posApi.fetchTablesOverview(session),
+        if (!silent || catalog.isEmpty)
+          posApi.fetchProducts(session, limit: 250).then((r) => r.products)
         else
-          Future.value(_catalog),
+          Future.value(catalog),
       ]);
-      if (!mounted) return;
+      if (isClosed) return;
       final overview = results[0] as ({List<DiningTableModel> tables, List<TableBillModel> tableBills});
       final loadedTables = overview.tables;
       final loadedBills = overview.tableBills;
@@ -94,7 +91,7 @@ class _TablesKotScreenState extends State<TablesKotScreen> {
             .toList();
         if (arrived.isNotEmpty) {
           final first = arrived.first;
-          _newOrderNotice =
+          newOrderNotice =
               'New Order: ${first.tableName ?? ""} · ${first.customerName} (${first.kotNo})';
         }
       }
@@ -102,21 +99,32 @@ class _TablesKotScreenState extends State<TablesKotScreen> {
         ..clear()
         ..addAll(latestOrders.keys);
       _firstLoadDone = true;
-      setState(() {
-        _tables = loadedTables;
-        _tableBills = loadedBills;
-        _catalog = results[1] as List<PosProduct>;
-      });
+      tables = loadedTables;
+      tableBills = loadedBills;
+      catalog = results[1] as List<PosProduct>;
+      if (!isClosed) update();
     } on PosApiException catch (e) {
-      if (mounted && !silent) setState(() => _error = e.message);
+      if (!isClosed && !silent) {
+        error = e.message;
+        update();
+      }
     } catch (_) {
-      if (mounted && !silent) setState(() => _error = 'Failed to load floor plan.');
+      if (!isClosed && !silent) {
+        error = 'Failed to load floor plan.';
+        update();
+      }
     } finally {
-      if (mounted && !silent) setState(() => _loading = false);
+      if (!isClosed && !silent) {
+        loading = false;
+        update();
+      }
     }
   }
 
-  Future<void> _openCreateTableSheet({DiningTableModel? editing}) async {
+  Future<void> openCreateTableSheet(
+    BuildContext context, {
+    DiningTableModel? editing,
+  }) async {
     final areaCtrl = TextEditingController(text: editing?.areaName ?? 'Main Hall');
     final nameCtrl = TextEditingController(text: editing?.tableName ?? '');
     final capCtrl = TextEditingController(text: (editing?.capacity ?? 4).toString());
@@ -149,17 +157,16 @@ class _TablesKotScreenState extends State<TablesKotScreen> {
                   child: OutlinedButton.icon(
                     style: OutlinedButton.styleFrom(foregroundColor: PosTheme.danger),
                     onPressed: () async {
-                      final messenger = ScaffoldMessenger.of(context);
                       try {
-                        await widget.posApi.deleteTable(widget.session, editing.id);
+                        await posApi.deleteTable(session, editing.id);
                         if (!ctx.mounted) return;
                         Navigator.pop(ctx, false);
-                        _load();
+                        load();
                       } on PosApiException catch (e) {
-                        messenger.showSnackBar(SnackBar(content: Text(e.message)));
+                        AppToast.show(e.message);
                       }
                     },
-                    icon: const Icon(Icons.delete_outline, size: 18),
+                    icon: const AppIcon(HugeIcons.strokeRoundedDelete02, size: 18),
                     label: const Text('Delete'),
                   ),
                 ),
@@ -179,54 +186,61 @@ class _TablesKotScreenState extends State<TablesKotScreen> {
     if (ok != true || nameCtrl.text.trim().isEmpty) return;
     try {
       if (editing != null) {
-        await widget.posApi.updateTable(
-          widget.session,
+        await posApi.updateTable(
+          session,
           tableId: editing.id,
           areaName: areaCtrl.text.trim().isEmpty ? 'Main Hall' : areaCtrl.text.trim(),
           tableName: nameCtrl.text.trim(),
           capacity: int.tryParse(capCtrl.text.trim()) ?? 4,
         );
       } else {
-        await widget.posApi.createTable(
-          widget.session,
+        await posApi.createTable(
+          session,
           areaName: areaCtrl.text.trim().isEmpty ? 'Main Hall' : areaCtrl.text.trim(),
           tableName: nameCtrl.text.trim(),
           capacity: int.tryParse(capCtrl.text.trim()) ?? 4,
         );
       }
-      _load();
+      load();
     } on PosApiException catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+      if (!isClosed) {
+        AppToast.show(e.message);
       }
     }
   }
 
-  Future<void> _openTableActionSheet(
+  Future<void> openTableActionSheet(
+    BuildContext context,
     DiningTableModel table, {
     String? initialKotId,
   }) async {
     final runningKots = table.runningOrders;
-    String? activeKotId = initialKotId ?? (runningKots.isNotEmpty ? runningKots.first.id : null);
-    int bookingStep = runningKots.isNotEmpty ? 2 : 1;
+    final activeKotId = RxnString(
+      initialKotId ?? (runningKots.isNotEmpty ? runningKots.first.id : null),
+    );
+    final bookingStep = (runningKots.isNotEmpty ? 2 : 1).obs;
     final seatLabelCtrl = TextEditingController();
     final phoneCtrl = TextEditingController();
     final guestCtrl = TextEditingController(text: '2');
     final noteCtrl = TextEditingController();
     final customSabjiCtrl = TextEditingController();
     final searchCtrl = TextEditingController();
-    final thaliPickedSabjis = <String>[];
-    String selectedCat = 'ALL';
-    String station = 'MAIN_KITCHEN';
-    String payMode = 'CASH';
-    bool busy = false;
-    final selectedMap = <String, double>{};
+    final seatLabelText = ''.obs;
+    final phoneText = ''.obs;
+    final guestText = '2'.obs;
+    final searchText = ''.obs;
+    final thaliPickedSabjis = <String>[].obs;
+    final selectedCat = 'ALL'.obs;
+    final station = 'MAIN_KITCHEN'.obs;
+    final payMode = 'CASH'.obs;
+    final busy = false.obs;
+    final selectedMap = <String, double>{}.obs;
 
-    final prodById = {for (final p in _catalog) p.id: p};
+    final prodById = {for (final p in catalog) p.id: p};
     final cats = [
       'ALL',
       ...{
-        for (final p in _catalog)
+        for (final p in catalog)
           if (p.category.trim().isNotEmpty) p.category.trim(),
       },
     ];
@@ -237,25 +251,34 @@ class _TablesKotScreenState extends State<TablesKotScreen> {
       subtitle: runningKots.isEmpty
           ? 'Vacant · Pick Menu / Fixed Thali to Fire KOT'
           : '${runningKots.length} Seat / Party Order(s) • Same table multi-guest',
-      bodyBuilder: (ctx, setSheetState) {
-        final liveTable = _tables.firstWhere(
+      bodyBuilder: (ctx, _) => Obx(() {
+        final curActiveKotId = activeKotId.value;
+        final curBookingStep = bookingStep.value;
+        final curSelectedCat = selectedCat.value;
+        final curStation = station.value;
+        final curPayMode = payMode.value;
+        final isBusy = busy.value;
+        final q = searchText.value.trim().toLowerCase();
+        final curGuestTxt = guestText.value;
+        final curSeatTxt = seatLabelText.value;
+        final curPhoneTxt = phoneText.value;
+        final liveTable = tables.firstWhere(
           (x) => x.id == table.id,
           orElse: () => table,
         );
         final sheetRunningKots = liveTable.runningOrders;
         KitchenOrderModel? selectedKot;
-        if (activeKotId != null) {
+        if (curActiveKotId != null) {
           for (final k in sheetRunningKots) {
-            if (k.id == activeKotId) {
+            if (k.id == curActiveKotId) {
               selectedKot = k;
               break;
             }
           }
         }
 
-        final q = searchCtrl.text.trim().toLowerCase();
-        final filteredMenu = _catalog.where((p) {
-          if (selectedCat != 'ALL' && p.category.trim() != selectedCat) {
+        final filteredMenu = catalog.where((p) {
+          if (curSelectedCat != 'ALL' && p.category.trim() != curSelectedCat) {
             return false;
           }
           if (q.isEmpty) return true;
@@ -272,7 +295,7 @@ class _TablesKotScreenState extends State<TablesKotScreen> {
               p.category.toLowerCase().contains('thali');
         });
         final sabjiChoices = <String>{
-          ..._catalog
+          ...catalog
               .where((p) =>
                   p.unit.toLowerCase() != 'thali' &&
                   (p.category.toLowerCase().contains('sabzi') ||
@@ -310,12 +333,13 @@ class _TablesKotScreenState extends State<TablesKotScreen> {
                 children: [
                   ...sheetRunningKots.asMap().entries.map((e) {
                     final kot = e.value;
-                    final isSel = activeKotId == kot.id;
+                    final isSel = curActiveKotId == kot.id;
                     return Padding(
                       padding: const EdgeInsets.only(right: 6),
                       child: ChoiceChip(
                         selected: isSel,
                         selectedColor: PosTheme.amber,
+                        checkmarkColor: Colors.white,
                         label: Text(
                           '${kot.customerName} (${formatInr(kot.totalAmount)})',
                           style: TextStyle(
@@ -324,30 +348,31 @@ class _TablesKotScreenState extends State<TablesKotScreen> {
                             color: isSel ? Colors.white : PosTheme.ink,
                           ),
                         ),
-                        onSelected: (_) => setSheetState(() {
-                          activeKotId = kot.id;
-                          bookingStep = 2;
+                        onSelected: (_) {
+                          activeKotId.value = kot.id;
+                          bookingStep.value = 2;
                           selectedMap.clear();
-                        }),
+                        },
                       ),
                     );
                   }),
                   ChoiceChip(
-                    selected: activeKotId == null,
+                    selected: curActiveKotId == null,
                     selectedColor: PosTheme.emerald,
+                    checkmarkColor: Colors.white,
                     label: Text(
                       sheetRunningKots.isEmpty ? '+ Book Order' : '+ Share Same Table (New Guest)',
                       style: TextStyle(
                         fontSize: 11.5,
                         fontWeight: FontWeight.w800,
-                        color: activeKotId == null ? Colors.white : PosTheme.emerald,
+                        color: curActiveKotId == null ? Colors.white : PosTheme.emerald,
                       ),
                     ),
-                    onSelected: (_) => setSheetState(() {
-                      activeKotId = null;
-                      bookingStep = 1;
+                    onSelected: (_) {
+                      activeKotId.value = null;
+                      bookingStep.value = 1;
                       selectedMap.clear();
-                    }),
+                    },
                   ),
                 ],
               ),
@@ -440,52 +465,52 @@ class _TablesKotScreenState extends State<TablesKotScreen> {
                         if (selectedKot.status == 'PREPARING')
                           ActionChip(
                             label: const Text('Mark READY', style: TextStyle(fontSize: 11)),
-                            onPressed: busy
+                            onPressed: isBusy
                                 ? null
                                 : () async {
-                                    setSheetState(() => busy = true);
+                                    busy.value = true;
                                     try {
-                                      await widget.posApi.updateKotStatus(
-                                        widget.session,
+                                      await posApi.updateKotStatus(
+                                        session,
                                         id: selectedKot!.id,
                                         status: 'READY',
                                       );
                                       if (!ctx.mounted) return;
                                       Navigator.pop(ctx);
-                                      _load();
+                                      load();
                                     } finally {
-                                      if (ctx.mounted) setSheetState(() => busy = false);
+                                      busy.value = false;
                                     }
                                   },
                           ),
                         if (selectedKot.status != 'SERVED')
                           ActionChip(
                             label: const Text('Mark SERVED', style: TextStyle(fontSize: 11)),
-                            onPressed: busy
+                            onPressed: isBusy
                                 ? null
                                 : () async {
-                                    setSheetState(() => busy = true);
+                                    busy.value = true;
                                     try {
-                                      await widget.posApi.updateKotStatus(
-                                        widget.session,
+                                      await posApi.updateKotStatus(
+                                        session,
                                         id: selectedKot!.id,
                                         status: 'SERVED',
                                       );
                                       if (!ctx.mounted) return;
                                       Navigator.pop(ctx);
-                                      _load();
+                                      load();
                                     } finally {
-                                      if (ctx.mounted) setSheetState(() => busy = false);
+                                      busy.value = false;
                                     }
                                   },
                           ),
-                        if (widget.session.canBill)
+                        if (session.canBill)
                           ActionChip(
                             label: const Text(
                               'Cancel / Delete Order',
                               style: TextStyle(fontSize: 11, color: PosTheme.danger, fontWeight: FontWeight.w800),
                             ),
-                            onPressed: busy
+                            onPressed: isBusy
                                 ? null
                                 : () async {
                                     final confirm = await showDialog<bool>(
@@ -506,14 +531,14 @@ class _TablesKotScreenState extends State<TablesKotScreen> {
                                       ),
                                     );
                                     if (confirm != true) return;
-                                    setSheetState(() => busy = true);
+                                    busy.value = true;
                                     try {
-                                      await widget.posApi.deleteKot(widget.session, selectedKot!.id);
+                                      await posApi.deleteKot(session, selectedKot!.id);
                                       if (!ctx.mounted) return;
                                       Navigator.pop(ctx);
-                                      _load();
+                                      load();
                                     } finally {
-                                      if (ctx.mounted) setSheetState(() => busy = false);
+                                      busy.value = false;
                                     }
                                   },
                           ),
@@ -522,11 +547,11 @@ class _TablesKotScreenState extends State<TablesKotScreen> {
                   ],
                 ),
               ),
-            if (widget.session.canBill) ...[
+            if (session.canBill) ...[
               const SizedBox(height: 8),
               Row(
                 children: ['CASH', 'UPI', 'CARD'].map((pm) {
-                  final sel = payMode == pm;
+                  final sel = curPayMode == pm;
                   return Expanded(
                     child: Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 2),
@@ -535,7 +560,7 @@ class _TablesKotScreenState extends State<TablesKotScreen> {
                           child: Text(pm, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800)),
                         ),
                         selected: sel,
-                        onSelected: (_) => setSheetState(() => payMode = pm),
+                        onSelected: (_) => payMode.value = pm,
                       ),
                     ),
                   );
@@ -544,13 +569,13 @@ class _TablesKotScreenState extends State<TablesKotScreen> {
               const SizedBox(height: 6),
               FilledButton.icon(
                 style: FilledButton.styleFrom(backgroundColor: PosTheme.emerald),
-                onPressed: busy
+                onPressed: isBusy
                     ? null
                     : () async {
-                        setSheetState(() => busy = true);
+                        busy.value = true;
                         try {
-                          final inv = await widget.posApi.createInvoice(
-                            widget.session,
+                          final inv = await posApi.createInvoice(
+                            session,
                             {
                               'docType': 'TAX_INVOICE',
                               'orderType': 'DINE_IN',
@@ -559,10 +584,10 @@ class _TablesKotScreenState extends State<TablesKotScreen> {
                               'kotId': selectedKot!.id,
                               'kotNo': selectedKot.kotNo,
                               'customerName': selectedKot.customerName,
-                              'paymentMode': payMode,
-                              'cashPaid': payMode == 'CASH' ? selectedKot.totalAmount : 0,
-                              'upiPaid': payMode == 'UPI' ? selectedKot.totalAmount : 0,
-                              'cardPaid': payMode == 'CARD' ? selectedKot.totalAmount : 0,
+                              'paymentMode': curPayMode,
+                              'cashPaid': curPayMode == 'CASH' ? selectedKot.totalAmount : 0,
+                              'upiPaid': curPayMode == 'UPI' ? selectedKot.totalAmount : 0,
+                              'cardPaid': curPayMode == 'CARD' ? selectedKot.totalAmount : 0,
                               'items': selectedKot.items
                                   .map((it) => {
                                         'productId': it.productId,
@@ -578,37 +603,34 @@ class _TablesKotScreenState extends State<TablesKotScreen> {
                           );
                           if (!ctx.mounted) return;
                           Navigator.pop(ctx);
-                          if (mounted) {
-                            setState(() {
-                              _paidBanner =
-                                  'Payment Done ($payMode) · ${selectedKot!.customerName} -> Bill ${inv.invoiceNo}';
-                            });
+                          if (!isClosed) {
+                            paidBanner =
+                                'Payment Done ($curPayMode) · ${selectedKot.customerName} -> Bill ${inv.invoiceNo}';
+                            update();
                           }
-                          _load();
-                          if (mounted) {
+                          load();
+                          if (context.mounted) {
                             ReceiptSheet.show(
                               context,
                               invoice: inv,
-                              fallbackStore: widget.session.store,
+                              fallbackStore: session.store,
                             );
                           }
                         } on PosApiException catch (e) {
                           if (ctx.mounted) {
-                            ScaffoldMessenger.of(ctx).showSnackBar(
-                              SnackBar(content: Text(e.message)),
-                            );
+                            AppToast.show(e.message);
                           }
                         } finally {
-                          if (ctx.mounted) setSheetState(() => busy = false);
+                          busy.value = false;
                         }
                       },
-                icon: const Icon(Icons.check_circle_rounded, size: 18),
-                label: Text('Payment Done ($payMode · ${formatInr(selectedKot.totalAmount)})'),
+                icon: const AppIcon(HugeIcons.strokeRoundedCheckmarkCircle02, size: 18),
+                label: Text('Payment Done ($curPayMode · ${formatInr(selectedKot.totalAmount)})'),
               ),
               const SizedBox(height: 12),
             ] else
               const SizedBox(height: 10),
-            ] else if (bookingStep == 1) ...[
+            ] else if (curBookingStep == 1) ...[
               Container(
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
@@ -628,9 +650,10 @@ class _TablesKotScreenState extends State<TablesKotScreen> {
                     const SizedBox(height: 8),
                     TextField(
                       controller: seatLabelCtrl,
+                      onChanged: (v) => seatLabelText.value = v,
                       decoration: const InputDecoration(
                         labelText: 'Customer Name * (e.g. Rahul, Family A)',
-                        prefixIcon: Icon(Icons.person_outline, size: 18),
+                        prefixIcon: AppIcon(HugeIcons.strokeRoundedUser, size: 18),
                         filled: true,
                         fillColor: Colors.white,
                         isDense: true,
@@ -644,9 +667,10 @@ class _TablesKotScreenState extends State<TablesKotScreen> {
                           child: TextField(
                             controller: phoneCtrl,
                             keyboardType: TextInputType.phone,
+                            onChanged: (v) => phoneText.value = v,
                             decoration: const InputDecoration(
                               labelText: 'Contact No. (Optional)',
-                              prefixIcon: Icon(Icons.phone_outlined, size: 18),
+                              prefixIcon: AppIcon(HugeIcons.strokeRoundedCall, size: 18),
                               filled: true,
                               fillColor: Colors.white,
                               isDense: true,
@@ -658,7 +682,7 @@ class _TablesKotScreenState extends State<TablesKotScreen> {
                           child: TextField(
                             controller: guestCtrl,
                             keyboardType: TextInputType.number,
-                            onChanged: (_) => setSheetState(() {}),
+                            onChanged: (v) => guestText.value = v,
                             decoration: const InputDecoration(
                               labelText: 'Kitne Log',
                               filled: true,
@@ -673,20 +697,23 @@ class _TablesKotScreenState extends State<TablesKotScreen> {
                     Wrap(
                       spacing: 6,
                       children: [1, 2, 3, 4, 6, 8].map((g) {
-                        final sel = (int.tryParse(guestCtrl.text.trim()) ?? 2) == g;
+                        final sel = (int.tryParse(curGuestTxt.trim()) ?? 2) == g;
                         return ChoiceChip(
                           visualDensity: VisualDensity.compact,
                           label: Text('$g Log', style: const TextStyle(fontSize: 11)),
                           selected: sel,
-                          onSelected: (_) => setSheetState(() => guestCtrl.text = '$g'),
+                          onSelected: (_) {
+                            guestCtrl.text = '$g';
+                            guestText.value = '$g';
+                          },
                         );
                       }).toList(),
                     ),
                     const SizedBox(height: 12),
                     FilledButton.icon(
                       style: FilledButton.styleFrom(backgroundColor: PosTheme.ink),
-                      onPressed: () => setSheetState(() => bookingStep = 2),
-                      icon: const Icon(Icons.restaurant_menu_rounded, size: 18),
+                      onPressed: () => bookingStep.value = 2,
+                      icon: const AppIcon(HugeIcons.strokeRoundedRestaurant01, size: 18),
                       label: const Text('Step 2: Pick Menu & Thali Items →'),
                     ),
                   ],
@@ -694,7 +721,7 @@ class _TablesKotScreenState extends State<TablesKotScreen> {
               ),
             ],
 
-            if (selectedKot != null || bookingStep == 2) ...[
+            if (selectedKot != null || curBookingStep == 2) ...[
               if (selectedKot == null)
                 Container(
                   margin: const EdgeInsets.only(bottom: 8),
@@ -707,7 +734,7 @@ class _TablesKotScreenState extends State<TablesKotScreen> {
                     children: [
                       Expanded(
                         child: Text(
-                          '${seatLabelCtrl.text.trim().isEmpty ? "Guest" : seatLabelCtrl.text.trim()}${phoneCtrl.text.trim().isNotEmpty ? " · 📞 ${phoneCtrl.text.trim()}" : ""} · ${guestCtrl.text.trim().isEmpty ? "2" : guestCtrl.text.trim()} Log',
+                          '${curSeatTxt.trim().isEmpty ? "Guest" : curSeatTxt.trim()}${curPhoneTxt.trim().isNotEmpty ? " · 📞 ${curPhoneTxt.trim()}" : ""} · ${curGuestTxt.trim().isEmpty ? "2" : curGuestTxt.trim()} Log',
                           style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 11.5),
                         ),
                       ),
@@ -717,7 +744,7 @@ class _TablesKotScreenState extends State<TablesKotScreen> {
                           minimumSize: Size.zero,
                           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                         ),
-                        onPressed: () => setSheetState(() => bookingStep = 1),
+                        onPressed: () => bookingStep.value = 1,
                         child: const Text('Edit Guest Info', style: TextStyle(fontSize: 11)),
                       ),
                     ],
@@ -733,7 +760,7 @@ class _TablesKotScreenState extends State<TablesKotScreen> {
                   style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
                 ),
                 DropdownButton<String>(
-                  value: station,
+                  value: curStation,
                   underline: const SizedBox.shrink(),
                   style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: PosTheme.ink),
                   items: const [
@@ -743,7 +770,7 @@ class _TablesKotScreenState extends State<TablesKotScreen> {
                     DropdownMenuItem(value: 'BAKERY', child: Text('Bakery')),
                   ],
                   onChanged: (v) {
-                    if (v != null) setSheetState(() => station = v);
+                    if (v != null) station.value = v;
                   },
                 ),
               ],
@@ -751,10 +778,10 @@ class _TablesKotScreenState extends State<TablesKotScreen> {
             const SizedBox(height: 6),
             TextField(
               controller: searchCtrl,
-              onChanged: (_) => setSheetState(() {}),
+              onChanged: (v) => searchText.value = v,
               decoration: const InputDecoration(
                 hintText: 'Search dish, Thali, shortcode...',
-                prefixIcon: Icon(Icons.search_rounded, size: 18),
+                prefixIcon: AppIcon(HugeIcons.strokeRoundedSearch01, size: 18),
                 isDense: true,
               ),
             ),
@@ -770,8 +797,8 @@ class _TablesKotScreenState extends State<TablesKotScreen> {
                   return ChoiceChip(
                     visualDensity: VisualDensity.compact,
                     label: Text(c, style: const TextStyle(fontSize: 11)),
-                    selected: selectedCat == c,
-                    onSelected: (_) => setSheetState(() => selectedCat = c),
+                    selected: curSelectedCat == c,
+                    onSelected: (_) => selectedCat.value = c,
                   );
                 },
               ),
@@ -791,7 +818,7 @@ class _TablesKotScreenState extends State<TablesKotScreen> {
                     dense: true,
                     contentPadding: EdgeInsets.zero,
                     leading: ProductThumbnail(
-                      serverUrl: widget.session.serverUrl,
+                      serverUrl: session.serverUrl,
                       imageUrl: p.imageUrl,
                       size: 42,
                       borderRadius: 8,
@@ -809,14 +836,14 @@ class _TablesKotScreenState extends State<TablesKotScreen> {
                       children: [
                         if (qty > 0)
                           IconButton(
-                            icon: const Icon(Icons.remove_circle_outline, size: 20),
-                            onPressed: () => setSheetState(() {
+                            icon: const AppIcon(HugeIcons.strokeRoundedRemoveCircle, size: 20),
+                            onPressed: () {
                               if (qty <= 1) {
                                 selectedMap.remove(p.id);
                               } else {
                                 selectedMap[p.id] = qty - 1;
                               }
-                            }),
+                            },
                           ),
                         if (qty > 0)
                           Text(
@@ -824,10 +851,10 @@ class _TablesKotScreenState extends State<TablesKotScreen> {
                             style: const TextStyle(fontWeight: FontWeight.bold),
                           ),
                         IconButton(
-                          icon: const Icon(Icons.add_circle_outline, size: 20, color: PosTheme.primary),
-                          onPressed: () => setSheetState(() {
+                          icon: const AppIcon(HugeIcons.strokeRoundedAddCircle, size: 20, color: PosTheme.primary),
+                          onPressed: () {
                             selectedMap[p.id] = qty + 1;
-                          }),
+                          },
                         ),
                       ],
                     ),
@@ -861,14 +888,14 @@ class _TablesKotScreenState extends State<TablesKotScreen> {
                             visualDensity: VisualDensity.compact,
                             selected: picked,
                             label: Text(s, style: const TextStyle(fontSize: 10.5)),
-                            onSelected: (v) => setSheetState(() {
+                            onSelected: (v) {
                               if (v) {
                                 thaliPickedSabjis.add(s);
                               } else {
                                 thaliPickedSabjis.remove(s);
                               }
                               noteCtrl.text = 'Thali: ${thaliPickedSabjis.join(" + ")}';
-                            }),
+                            },
                           );
                         }).toList(),
                       ),
@@ -891,11 +918,9 @@ class _TablesKotScreenState extends State<TablesKotScreen> {
                             onPressed: () {
                               final t = customSabjiCtrl.text.trim();
                               if (t.isEmpty) return;
-                              setSheetState(() {
-                                thaliPickedSabjis.add(t);
-                                noteCtrl.text = 'Thali: ${thaliPickedSabjis.join(" + ")}';
-                                customSabjiCtrl.clear();
-                              });
+                              thaliPickedSabjis.add(t);
+                              noteCtrl.text = 'Thali: ${thaliPickedSabjis.join(" + ")}';
+                              customSabjiCtrl.clear();
                             },
                             child: const Text('+ Add'),
                           ),
@@ -939,10 +964,10 @@ class _TablesKotScreenState extends State<TablesKotScreen> {
             ],
             const SizedBox(height: 8),
             FilledButton.icon(
-              onPressed: selectedMap.isEmpty || busy
+              onPressed: selectedMap.isEmpty || isBusy
                   ? null
                   : () async {
-                      setSheetState(() => busy = true);
+                      busy.value = true;
                       final items = selectedMap.entries.map((e) {
                         final p = prodById[e.key]!;
                         return {
@@ -952,13 +977,13 @@ class _TablesKotScreenState extends State<TablesKotScreen> {
                           'qty': e.value,
                           'unitPrice': p.sellingPrice,
                           'gstRate': p.gstRate,
-                          'station': station,
+                          'station': curStation,
                         };
                       }).toList();
                       try {
                         if (selectedKot != null) {
-                          await widget.posApi.appendKotItems(
-                            widget.session,
+                          await posApi.appendKotItems(
+                            session,
                             kotId: selectedKot.id,
                             appendItems: items,
                           );
@@ -967,10 +992,10 @@ class _TablesKotScreenState extends State<TablesKotScreen> {
                           final cust = seatTxt.isNotEmpty
                               ? seatTxt
                               : '${table.tableName} · Seat ${String.fromCharCode(65 + sheetRunningKots.length.clamp(0, 25))}';
-                          await widget.posApi.fireKot(widget.session, {
+                          await posApi.fireKot(session, {
                             'orderType': 'DINE_IN',
                             'channel': 'COUNTER',
-                            'station': station,
+                            'station': curStation,
                             'tableId': table.id,
                             'tableName': table.tableName,
                             'customerName': cust,
@@ -983,18 +1008,16 @@ class _TablesKotScreenState extends State<TablesKotScreen> {
                         }
                         if (!ctx.mounted) return;
                         Navigator.pop(ctx);
-                        _load();
+                        load();
                       } on PosApiException catch (e) {
                         if (ctx.mounted) {
-                          ScaffoldMessenger.of(ctx).showSnackBar(
-                            SnackBar(content: Text(e.message)),
-                          );
+                          AppToast.show(e.message);
                         }
                       } finally {
-                        if (ctx.mounted) setSheetState(() => busy = false);
+                        busy.value = false;
                       }
                     },
-              icon: const Icon(Icons.local_fire_department_rounded, size: 18),
+              icon: const AppIcon(HugeIcons.strokeRoundedFire, size: 18),
               label: Text(
                 selectedKot != null
                     ? 'Add to ${selectedKot.customerName} KOT (${formatInr(draftSubtotal)})'
@@ -1004,13 +1027,32 @@ class _TablesKotScreenState extends State<TablesKotScreen> {
             ],
           ],
         );
-      },
+      }),
     );
   }
+}
+
+class TablesKotScreen extends StatelessWidget {
+  const TablesKotScreen({
+    super.key,
+    required this.posApi,
+    required this.session,
+  });
+
+  final PosApi posApi;
+  final UserSession session;
 
   @override
   Widget build(BuildContext context) {
-    final feat = widget.session.store?.features ?? const CategoryFeaturesModel();
+    return GetBuilder<TablesKotScreenController>(
+      global: false,
+      init: TablesKotScreenController(posApi: posApi, session: session),
+      builder: (c) => _buildContent(context, c),
+    );
+  }
+
+  Widget _buildContent(BuildContext context, TablesKotScreenController c) {
+    final feat = session.store?.features ?? const CategoryFeaturesModel();
     if (!feat.enableTablesKot) {
       return Scaffold(
         appBar: AppBar(
@@ -1031,7 +1073,7 @@ class _TablesKotScreenState extends State<TablesKotScreen> {
       );
     }
 
-    final areas = {'ALL', ..._tables.map((t) => t.areaName)}.toList();
+    final areas = {'ALL', ...c.tables.map((t) => t.areaName)}.toList();
     int naturalTableCmp(String a, String b) {
       final na = int.tryParse(a.replaceAll(RegExp(r'[^0-9]'), ''));
       final nb = int.tryParse(b.replaceAll(RegExp(r'[^0-9]'), ''));
@@ -1040,37 +1082,40 @@ class _TablesKotScreenState extends State<TablesKotScreen> {
       if (pa == pb && na != null && nb != null) return na.compareTo(nb);
       return a.toLowerCase().compareTo(b.toLowerCase());
     }
-    final filtered = (_areaFilter == 'ALL'
-        ? List<DiningTableModel>.from(_tables)
-        : _tables.where((t) => t.areaName == _areaFilter).toList())
+    final filtered = (c.areaFilter == 'ALL'
+        ? List<DiningTableModel>.from(c.tables)
+        : c.tables.where((t) => t.areaName == c.areaFilter).toList())
       ..sort((a, b) => naturalTableCmp(a.tableName, b.tableName));
-    final runningCount = _tables.where((t) => t.status != 'VACANT').length;
+    final runningCount = c.tables.where((t) => t.status != 'VACANT').length;
 
     return Scaffold(
       appBar: AppBar(
         title: Text(
-          widget.session.isWaiter
+          session.isWaiter
               ? 'Waiter · Book Table Order'
               : 'Tables & Counter Payments',
         ),
         backgroundColor: PosTheme.ink,
         foregroundColor: Colors.white,
         actions: [
-          if (widget.session.canBill)
-            IconButton(icon: const Icon(Icons.add_rounded), onPressed: _openCreateTableSheet),
-          IconButton(icon: const Icon(Icons.refresh_rounded), onPressed: _load),
+          if (session.canBill)
+            IconButton(
+              icon: const AppIcon(HugeIcons.strokeRoundedAdd01),
+              onPressed: () => c.openCreateTableSheet(context),
+            ),
+          IconButton(icon: const AppIcon(HugeIcons.strokeRoundedRefresh), onPressed: c.load),
         ],
       ),
-      body: _loading
+      body: c.loading
           ? const Center(child: CircularProgressIndicator())
-          : _error != null
-          ? Center(child: Text(_error!))
+          : c.error != null
+          ? Center(child: Text(c.error!))
           : RefreshIndicator(
-              onRefresh: _load,
+              onRefresh: c.load,
               child: ListView(
                 padding: const EdgeInsets.all(14),
                 children: [
-                  if (_newOrderNotice != null)
+                  if (c.newOrderNotice != null)
                     Container(
                       margin: const EdgeInsets.only(bottom: 10),
                       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
@@ -1080,22 +1125,22 @@ class _TablesKotScreenState extends State<TablesKotScreen> {
                       ),
                       child: Row(
                         children: [
-                          const Icon(Icons.notifications_active_rounded, color: PosTheme.primaryBright, size: 18),
+                          const AppIcon(HugeIcons.strokeRoundedNotification02, color: PosTheme.primaryBright, size: 18),
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
-                              _newOrderNotice!,
+                              c.newOrderNotice!,
                               style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 12),
                             ),
                           ),
                           InkWell(
-                            onTap: () => setState(() => _newOrderNotice = null),
-                            child: const Icon(Icons.close_rounded, color: Colors.white70, size: 18),
+                            onTap: () { c.newOrderNotice = null; c.update(); },
+                            child: const AppIcon(HugeIcons.strokeRoundedCancel01, color: Colors.white70, size: 18),
                           ),
                         ],
                       ),
                     ),
-                  if (_paidBanner != null)
+                  if (c.paidBanner != null)
                     Container(
                       margin: const EdgeInsets.only(bottom: 10),
                       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
@@ -1106,11 +1151,11 @@ class _TablesKotScreenState extends State<TablesKotScreen> {
                       ),
                       child: Row(
                         children: [
-                          const Icon(Icons.check_circle_rounded, color: PosTheme.emerald, size: 18),
+                          const AppIcon(HugeIcons.strokeRoundedCheckmarkCircle02, color: PosTheme.emerald, size: 18),
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
-                              _paidBanner!,
+                              c.paidBanner!,
                               style: const TextStyle(
                                 fontWeight: FontWeight.w800,
                                 fontSize: 12,
@@ -1121,7 +1166,7 @@ class _TablesKotScreenState extends State<TablesKotScreen> {
                         ],
                       ),
                     ),
-                  if (widget.session.canBill && runningCount > 0) ...[
+                  if (session.canBill && runningCount > 0) ...[
                     Container(
                       margin: const EdgeInsets.only(bottom: 12),
                       padding: const EdgeInsets.all(12),
@@ -1139,18 +1184,18 @@ class _TablesKotScreenState extends State<TablesKotScreen> {
                           ),
                           const SizedBox(height: 6),
                           TextField(
-                            onChanged: (v) => setState(() => _customerQuery = v),
+                            onChanged: (v) { c.customerQuery = v; c.update(); },
                             decoration: const InputDecoration(
                               hintText: 'Customer naam ya table search karein (e.g. Rahul)...',
-                              prefixIcon: Icon(Icons.search_rounded, size: 18),
+                              prefixIcon: AppIcon(HugeIcons.strokeRoundedSearch01, size: 18),
                               isDense: true,
                             ),
                           ),
                           const SizedBox(height: 8),
                           ...() {
-                            final q = _customerQuery.trim().toLowerCase();
+                            final q = c.customerQuery.trim().toLowerCase();
                             final pending = <({DiningTableModel table, KitchenOrderModel kot})>[
-                              for (final t in _tables)
+                              for (final t in c.tables)
                                 for (final k in t.runningOrders)
                                   if (q.isEmpty ||
                                       k.customerName.toLowerCase().contains(q) ||
@@ -1207,14 +1252,13 @@ class _TablesKotScreenState extends State<TablesKotScreen> {
                                                 padding: const EdgeInsets.symmetric(vertical: 6),
                                                 minimumSize: Size.zero,
                                               ),
-                                              onPressed: _settling
+                                              onPressed: c.settling
                                                   ? null
                                                   : () async {
-                                                      final messenger = ScaffoldMessenger.of(context);
-                                                      setState(() => _settling = true);
+                                                      { c.settling = true; c.update(); }
                                                       try {
-                                                        final inv = await widget.posApi.createInvoice(
-                                                          widget.session,
+                                                        final inv = await posApi.createInvoice(
+                                                          session,
                                                           {
                                                             'docType': 'TAX_INVOICE',
                                                             'orderType': 'DINE_IN',
@@ -1240,24 +1284,23 @@ class _TablesKotScreenState extends State<TablesKotScreen> {
                                                                 .toList(),
                                                           },
                                                         );
-                                                        if (!mounted) return;
-                                                        setState(() {
-                                                          _paidBanner =
+                                                        if (c.isClosed) return;
+                                                        {
+                                                          c.paidBanner =
                                                               'Payment Done ($pm) · ${k.customerName} -> Bill ${inv.invoiceNo}';
-                                                        });
-                                                        _load();
+                                                          c.update();
+                                                        }
+                                                        c.load();
                                                         if (!context.mounted) return;
                                                         ReceiptSheet.show(
                                                           context,
                                                           invoice: inv,
-                                                          fallbackStore: widget.session.store,
+                                                          fallbackStore: session.store,
                                                         );
                                                       } on PosApiException catch (e) {
-                                                        messenger.showSnackBar(
-                                                          SnackBar(content: Text(e.message)),
-                                                        );
+                                                        AppToast.show(e.message);
                                                       } finally {
-                                                        if (mounted) setState(() => _settling = false);
+                                                        if (!c.isClosed) { c.settling = false; c.update(); }
                                                       }
                                                     },
                                               child: Text(
@@ -1284,17 +1327,18 @@ class _TablesKotScreenState extends State<TablesKotScreen> {
                         child: ChoiceChip(
                           label: Center(
                             child: Text(
-                              'Floor Tables (${_tables.length})',
+                              'Floor Tables (${c.tables.length})',
                               style: TextStyle(
                                 fontSize: 12,
                                 fontWeight: FontWeight.w800,
-                                color: _viewTab == 0 ? Colors.white : PosTheme.ink,
+                                color: c.viewTab == 0 ? Colors.white : PosTheme.ink,
                               ),
                             ),
                           ),
-                          selected: _viewTab == 0,
+                          selected: c.viewTab == 0,
                           selectedColor: PosTheme.ink,
-                          onSelected: (_) => setState(() => _viewTab = 0),
+                          checkmarkColor: Colors.white,
+                          onSelected: (_) { c.viewTab = 0; c.update(); },
                         ),
                       ),
                       const SizedBox(width: 8),
@@ -1302,28 +1346,29 @@ class _TablesKotScreenState extends State<TablesKotScreen> {
                         child: ChoiceChip(
                           label: Center(
                             child: Text(
-                              'Customers & Bills (${_tables.fold<int>(0, (s, t) => s + t.runningOrders.length) + _tableBills.length})',
+                              'Customers & Bills (${c.tables.fold<int>(0, (s, t) => s + t.runningOrders.length) + c.tableBills.length})',
                               style: TextStyle(
                                 fontSize: 12,
                                 fontWeight: FontWeight.w800,
-                                color: _viewTab == 1 ? Colors.white : PosTheme.ink,
+                                color: c.viewTab == 1 ? Colors.white : PosTheme.ink,
                               ),
                             ),
                           ),
-                          selected: _viewTab == 1,
+                          selected: c.viewTab == 1,
                           selectedColor: PosTheme.emerald,
-                          onSelected: (_) => setState(() => _viewTab = 1),
+                          checkmarkColor: Colors.white,
+                          onSelected: (_) { c.viewTab = 1; c.update(); },
                         ),
                       ),
                     ],
                   ),
                   const SizedBox(height: 10),
-                  if (_viewTab == 1) ...[
+                  if (c.viewTab == 1) ...[
                     TextField(
-                      onChanged: (v) => setState(() => _customerQuery = v),
+                      onChanged: (v) { c.customerQuery = v; c.update(); },
                       decoration: const InputDecoration(
                         hintText: 'Customer name, mobile, table no (T1) ya bill no search...',
-                        prefixIcon: Icon(Icons.search_rounded, size: 18),
+                        prefixIcon: AppIcon(HugeIcons.strokeRoundedSearch01, size: 18),
                         isDense: true,
                       ),
                     ),
@@ -1331,15 +1376,15 @@ class _TablesKotScreenState extends State<TablesKotScreen> {
                     SingleChildScrollView(
                       scrollDirection: Axis.horizontal,
                       child: Row(
-                        children: ['ALL', ..._tables.map((t) => t.tableName)].map((tn) {
-                          final active = _tableFilter == tn;
+                        children: ['ALL', ...c.tables.map((t) => t.tableName)].map((tn) {
+                          final active = c.tableFilter == tn;
                           return Padding(
                             padding: const EdgeInsets.only(right: 6),
                             child: ChoiceChip(
                               visualDensity: VisualDensity.compact,
                               label: Text(tn == 'ALL' ? 'All Tables' : tn, style: const TextStyle(fontSize: 11)),
                               selected: active,
-                              onSelected: (_) => setState(() => _tableFilter = tn),
+                              onSelected: (_) { c.tableFilter = tn; c.update(); },
                             ),
                           );
                         }).toList(),
@@ -1347,10 +1392,10 @@ class _TablesKotScreenState extends State<TablesKotScreen> {
                     ),
                     const SizedBox(height: 10),
                     ...() {
-                      final q = _customerQuery.trim().toLowerCase();
+                      final q = c.customerQuery.trim().toLowerCase();
                       final activeRows = <({DiningTableModel table, KitchenOrderModel kot})>[
-                        for (final t in _tables)
-                          if (_tableFilter == 'ALL' || t.tableName == _tableFilter)
+                        for (final t in c.tables)
+                          if (c.tableFilter == 'ALL' || t.tableName == c.tableFilter)
                             for (final k in t.runningOrders)
                               if (q.isEmpty ||
                                   k.customerName.toLowerCase().contains(q) ||
@@ -1359,9 +1404,9 @@ class _TablesKotScreenState extends State<TablesKotScreen> {
                                   k.kotNo.toLowerCase().contains(q))
                                 (table: t, kot: k),
                       ];
-                      final paidRows = _tableBills.where((b) {
-                        if (_tableFilter != 'ALL' &&
-                            (b.tableName ?? '').trim().toLowerCase() != _tableFilter.trim().toLowerCase()) {
+                      final paidRows = c.tableBills.where((b) {
+                        if (c.tableFilter != 'ALL' &&
+                            (b.tableName ?? '').trim().toLowerCase() != c.tableFilter.trim().toLowerCase()) {
                           return false;
                         }
                         if (q.isEmpty) return true;
@@ -1436,10 +1481,10 @@ class _TablesKotScreenState extends State<TablesKotScreen> {
                                           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                                           minimumSize: Size.zero,
                                         ),
-                                        onPressed: () => _openTableActionSheet(t, initialKotId: k.id),
+                                        onPressed: () => c.openTableActionSheet(context, t, initialKotId: k.id),
                                         child: const Text('Add / Manage', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
                                       ),
-                                      if (widget.session.canBill) ...[
+                                      if (session.canBill) ...[
                                         const SizedBox(width: 6),
                                         ...['CASH', 'UPI', 'CARD'].map((pm) => Expanded(
                                               child: Padding(
@@ -1454,14 +1499,13 @@ class _TablesKotScreenState extends State<TablesKotScreen> {
                                                     padding: const EdgeInsets.symmetric(vertical: 6),
                                                     minimumSize: Size.zero,
                                                   ),
-                                                  onPressed: _settling
+                                                  onPressed: c.settling
                                                       ? null
                                                       : () async {
-                                                          final messenger = ScaffoldMessenger.of(context);
-                                                          setState(() => _settling = true);
+                                                          { c.settling = true; c.update(); }
                                                           try {
-                                                            final inv = await widget.posApi.createInvoice(
-                                                              widget.session,
+                                                            final inv = await posApi.createInvoice(
+                                                              session,
                                                               {
                                                                 'docType': 'TAX_INVOICE',
                                                                 'orderType': 'DINE_IN',
@@ -1488,22 +1532,23 @@ class _TablesKotScreenState extends State<TablesKotScreen> {
                                                                     .toList(),
                                                               },
                                                             );
-                                                            if (!mounted) return;
-                                                            setState(() {
-                                                              _paidBanner =
+                                                            if (c.isClosed) return;
+                                                            {
+                                                              c.paidBanner =
                                                                   'Payment Done ($pm) · ${k.customerName} (${t.tableName}) -> Bill ${inv.invoiceNo}';
-                                                            });
-                                                            _load();
+                                                              c.update();
+                                                            }
+                                                            c.load();
                                                             if (!context.mounted) return;
                                                             ReceiptSheet.show(
                                                               context,
                                                               invoice: inv,
-                                                              fallbackStore: widget.session.store,
+                                                              fallbackStore: session.store,
                                                             );
                                                           } on PosApiException catch (e) {
-                                                            messenger.showSnackBar(SnackBar(content: Text(e.message)));
+                                                            AppToast.show(e.message);
                                                           } finally {
-                                                            if (mounted) setState(() => _settling = false);
+                                                            if (!c.isClosed) { c.settling = false; c.update(); }
                                                           }
                                                         },
                                                   child: Text(pm, style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800)),
@@ -1582,7 +1627,7 @@ class _TablesKotScreenState extends State<TablesKotScreen> {
                     children: [
                       Expanded(
                         child: Text(
-                          '${_tables.length} Tables · $runningCount Running',
+                          '${c.tables.length} Tables · $runningCount Running',
                           style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
                         ),
                       ),
@@ -1593,13 +1638,13 @@ class _TablesKotScreenState extends State<TablesKotScreen> {
                     scrollDirection: Axis.horizontal,
                     child: Row(
                       children: areas.map((a) {
-                        final active = _areaFilter == a;
+                        final active = c.areaFilter == a;
                         return Padding(
                           padding: const EdgeInsets.only(right: 6),
                           child: ChoiceChip(
                             label: Text(a == 'ALL' ? 'All Areas' : a),
                             selected: active,
-                            onSelected: (_) => setState(() => _areaFilter = a),
+                            onSelected: (_) { c.areaFilter = a; c.update(); },
                           ),
                         );
                       }).toList(),
@@ -1622,7 +1667,7 @@ class _TablesKotScreenState extends State<TablesKotScreen> {
                       final isBusy = t.status != 'VACANT' || kots.isNotEmpty;
                       return InkWell(
                         borderRadius: BorderRadius.circular(16),
-                        onTap: () => _openTableActionSheet(t),
+                        onTap: () => c.openTableActionSheet(context, t),
                         child: Container(
                           padding: const EdgeInsets.all(12),
                           decoration: BoxDecoration(
@@ -1652,12 +1697,12 @@ class _TablesKotScreenState extends State<TablesKotScreen> {
                                       ),
                                     ),
                                   ),
-                                  if (widget.session.canBill)
+                                  if (session.canBill)
                                     InkWell(
-                                      onTap: () => _openCreateTableSheet(editing: t),
+                                      onTap: () => c.openCreateTableSheet(context, editing: t),
                                       child: const Padding(
                                         padding: EdgeInsets.only(right: 4),
-                                        child: Icon(Icons.edit_outlined, size: 15, color: PosTheme.slate),
+                                        child: AppIcon(HugeIcons.strokeRoundedEdit02, size: 15, color: PosTheme.slate),
                                       ),
                                     ),
                                   Container(

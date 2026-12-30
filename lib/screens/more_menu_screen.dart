@@ -24,6 +24,8 @@ import 'swiggy_zomato_screen.dart';
 import 'sync_center_screen.dart';
 import 'tables_kot_screen.dart';
 import 'today_menu_screen.dart';
+import 'package:hugeicons/hugeicons.dart';
+import '../widgets/app_icon.dart';
 
 class MoreMenuScreen extends StatelessWidget {
   const MoreMenuScreen({
@@ -107,7 +109,7 @@ class MoreMenuScreen extends StatelessWidget {
         const SizedBox(height: 16),
 
         _MenuTile(
-          icon: Icons.receipt_long_rounded,
+          icon: HugeIcons.strokeRoundedReceiptDollar,
           color: PosTheme.primary,
           title: 'Today All Bills & Sold Items',
           subtitle: 'Cash, UPI, Card, Thali & item-wise sold breakdown',
@@ -125,7 +127,7 @@ class MoreMenuScreen extends StatelessWidget {
         ),
         if (feat.enableTablesKot || feat.enableKdsKitchen || feat.enableOnlineOrders)
           _MenuTile(
-            icon: Icons.list_alt_rounded,
+            icon: HugeIcons.strokeRoundedListView,
             color: const Color(0xFFEA580C),
             title: 'Live Incoming Orders List',
             subtitle: 'Customer name, table number, channel & status filter',
@@ -142,7 +144,7 @@ class MoreMenuScreen extends StatelessWidget {
 
         if (session.isManagerOrOwner) ...[
           _MenuTile(
-            icon: Icons.account_circle_rounded,
+            icon: HugeIcons.strokeRoundedUserCircle,
             color: PosTheme.indigo,
             title: 'My Profile & Bill Branding',
             subtitle: 'Upload Store Logo, tagline, signature, invoice prefix & password',
@@ -162,7 +164,7 @@ class MoreMenuScreen extends StatelessWidget {
                   (!feat.isServiceIndustry &&
                       session.store?.businessCategoryCode != 'RESTAURANT_CAFE')))
             _MenuTile(
-              icon: Icons.notifications_active_rounded,
+              icon: HugeIcons.strokeRoundedNotification02,
               color: PosTheme.danger,
               title: 'Smart Inventory Alerts',
               subtitle: 'Expiring products, Reorder planner & Dead stock capital',
@@ -174,7 +176,7 @@ class MoreMenuScreen extends StatelessWidget {
               ),
             ),
           _MenuTile(
-            icon: Icons.alarm_on_rounded,
+            icon: HugeIcons.strokeRoundedAlarmClock,
             color: const Color(0xFF0284C7),
             title: 'Reminders & Admin Notices',
             subtitle: 'Super Admin broadcasts, plan expiry & Udhaar follow-ups',
@@ -187,7 +189,7 @@ class MoreMenuScreen extends StatelessWidget {
           ),
           if (feat.enableExpenses)
             _MenuTile(
-              icon: Icons.account_balance_wallet_rounded,
+              icon: HugeIcons.strokeRoundedWallet01,
               color: PosTheme.primary,
               title: 'Cashbook & Shop Expenses',
               subtitle: 'Daily cash-in-drawer register, tea/rent/salary expenses',
@@ -200,7 +202,7 @@ class MoreMenuScreen extends StatelessWidget {
             ),
           if (feat.enablePurchases)
             _MenuTile(
-              icon: Icons.local_shipping_rounded,
+              icon: HugeIcons.strokeRoundedDeliveryTruck01,
               color: const Color(0xFF0284C7),
               title: 'Purchases & Supplier Bills',
               subtitle: 'Stock inward invoices & supplier payables',
@@ -212,7 +214,7 @@ class MoreMenuScreen extends StatelessWidget {
               ),
             ),
           _MenuTile(
-            icon: Icons.analytics_rounded,
+            icon: HugeIcons.strokeRoundedAnalytics01,
             color: const Color(0xFF7C3AED),
             title: 'GST & P&L Reports (GSTR-1)',
             subtitle: 'Tax slabs (0/5/12/18/28%), B2B/B2C & Net Profit',
@@ -224,7 +226,7 @@ class MoreMenuScreen extends StatelessWidget {
             ),
           ),
           _MenuTile(
-            icon: Icons.groups_rounded,
+            icon: HugeIcons.strokeRoundedUserGroup,
             color: PosTheme.emerald,
             title: isHosp ? 'Cafe Staff (Waiter / Chef / Cashier)' : 'Staff & Mobile Scanners',
             subtitle: isHosp
@@ -241,7 +243,7 @@ class MoreMenuScreen extends StatelessWidget {
             ),
           ),
           _MenuTile(
-            icon: Icons.storefront_rounded,
+            icon: HugeIcons.strokeRoundedStore02,
             color: PosTheme.primary,
             title: 'Store Settings, UPI & WhatsApp/SMS API',
             subtitle: 'GSTIN, UPI ID, Meta WhatsApp Cloud / SMS gateway & sent logs',
@@ -260,7 +262,7 @@ class MoreMenuScreen extends StatelessWidget {
 
         if (session.isManagerOrOwner && (isHosp || feat.enableOnlineOrders))
           _MenuTile(
-            icon: Icons.delivery_dining_rounded,
+            icon: HugeIcons.strokeRoundedDeliveryTruck01,
             color: const Color(0xFFEA580C),
             title: 'Swiggy, Zomato & Online Connect',
             subtitle: 'Link Outlet IDs, Webhook URL, auto-KOT & live delivery orders',
@@ -277,7 +279,7 @@ class MoreMenuScreen extends StatelessWidget {
           ),
         if (session.isManagerOrOwner && feat.enableRecipes)
           _MenuTile(
-            icon: Icons.science_rounded,
+            icon: HugeIcons.strokeRoundedTestTube01,
             color: const Color(0xFF0D9488),
             title: 'Recipes & Raw Material Costing',
             subtitle: 'Dish BOM mapping, ingredient auto-deduction & food margin',
@@ -290,7 +292,7 @@ class MoreMenuScreen extends StatelessWidget {
           ),
         if (session.isManagerOrOwner && session.canViewKitchen && (feat.enableKdsKitchen || feat.enableOnlineOrders))
           _MenuTile(
-            icon: Icons.soup_kitchen_rounded,
+            icon: HugeIcons.strokeRoundedChefHat,
             color: const Color(0xFFE11D48),
             title: 'KDS Kitchen & Online Orders',
             subtitle: 'Live Chef KDS + Swiggy, Zomato & WhatsApp orders',
@@ -304,7 +306,7 @@ class MoreMenuScreen extends StatelessWidget {
         if (session.isManagerOrOwner) ...[
           if (isHosp)
             _MenuTile(
-              icon: Icons.qr_code_2_rounded,
+              icon: HugeIcons.strokeRoundedQrCode,
               color: const Color(0xFF059669),
               title: "Today's Special Menu & Fixed QR",
               subtitle: 'Print fixed table QR once · Customer scan kare toh roz naya menu dikhe',
@@ -317,7 +319,7 @@ class MoreMenuScreen extends StatelessWidget {
             ),
           if (feat.enableTablesKot)
             _MenuTile(
-              icon: Icons.table_restaurant_rounded,
+              icon: HugeIcons.strokeRoundedDiningTable,
               color: const Color(0xFFEA580C),
               title: isHosp ? 'Tables, Guests & Book Order' : 'Tables / Bays & KOT',
               subtitle: isHosp
@@ -332,7 +334,7 @@ class MoreMenuScreen extends StatelessWidget {
             ),
           if (feat.enableCrmLoyalty || feat.enableShiftClose)
             _MenuTile(
-              icon: Icons.loyalty_rounded,
+              icon: HugeIcons.strokeRoundedLoyaltyCard,
               color: const Color(0xFFC026D3),
               title: 'CRM Loyalty, Coupons & Shift Close',
               subtitle: 'Customer loyalty points, promo codes & Z-Report register',
@@ -347,7 +349,7 @@ class MoreMenuScreen extends StatelessWidget {
 
         if (session.canBill && feat.enableReturnExchange)
           _MenuTile(
-            icon: Icons.assignment_return_rounded,
+            icon: HugeIcons.strokeRoundedReturnRequest,
             color: PosTheme.amber,
             title: 'Return & Exchange Desk (With Scan)',
             subtitle: 'Scan bill QR / barcode, restore stock, exchange & refund',
@@ -364,7 +366,7 @@ class MoreMenuScreen extends StatelessWidget {
 
         if (session.isManagerOrOwner && session.canViewLedger && feat.enableCreditLedger)
           _MenuTile(
-            icon: Icons.menu_book_rounded,
+            icon: HugeIcons.strokeRoundedBookOpen01,
             color: PosTheme.amber,
             title: 'Customer Udhaar Ledger',
             subtitle: 'View credit dues & collect customer payments',
@@ -385,7 +387,7 @@ class MoreMenuScreen extends StatelessWidget {
 
         if (!isHosp && !session.isChef && !session.isWaiter)
           _MenuTile(
-            icon: Icons.qr_code_scanner_rounded,
+            icon: HugeIcons.strokeRoundedQrCodeScan,
             color: const Color(0xFF2563EB),
             title: 'Wireless PC Barcode Scanner',
             subtitle: session.linkedStation != null
@@ -405,7 +407,7 @@ class MoreMenuScreen extends StatelessWidget {
                 ? 'Manual sync'
                 : 'Auto cron every ${cfg.intervalMinutes}m';
             return _MenuTile(
-              icon: Icons.cloud_sync_rounded,
+              icon: HugeIcons.strokeRoundedCloudSync,
               color: pending > 0 ? PosTheme.amber : PosTheme.primary,
               title: 'Offline Mode & Cron Sync',
               subtitle: pending > 0
@@ -438,7 +440,7 @@ class MoreMenuScreen extends StatelessWidget {
             ),
           ),
           onPressed: onLogout,
-          icon: const Icon(Icons.logout_rounded),
+          icon: const AppIcon(HugeIcons.strokeRoundedLogout01),
           label: const Text(
             'Sign Out of POS App',
             style: TextStyle(fontWeight: FontWeight.bold),
@@ -458,7 +460,7 @@ class _MenuTile extends StatelessWidget {
     required this.onTap,
   });
 
-  final IconData icon;
+  final AppIconData icon;
   final Color color;
   final String title;
   final String subtitle;
@@ -482,7 +484,7 @@ class _MenuTile extends StatelessWidget {
             color: color.withValues(alpha: 0.12),
             borderRadius: BorderRadius.circular(12),
           ),
-          child: Icon(icon, color: color, size: 22),
+          child: AppIcon(icon, color: color, size: 22),
         ),
         title: Text(
           title,
@@ -492,7 +494,7 @@ class _MenuTile extends StatelessWidget {
           subtitle,
           style: const TextStyle(fontSize: 11.5, color: PosTheme.muted),
         ),
-        trailing: const Icon(Icons.chevron_right_rounded, color: PosTheme.muted),
+        trailing: const AppIcon(HugeIcons.strokeRoundedArrowRight01, color: PosTheme.muted),
       ),
     );
   }

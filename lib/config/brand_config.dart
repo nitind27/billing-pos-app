@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../theme/pos_theme.dart';
+import 'package:hugeicons/hugeicons.dart';
+import '../widgets/app_icon.dart';
 
 class BrandConfig {
   static const appName = 'BillBadshah';
@@ -53,8 +55,8 @@ class SupportContactCard extends StatelessWidget {
                   color: PosTheme.emeraldSoft,
                   borderRadius: BorderRadius.circular(10),
                 ),
-                child: const Icon(
-                  Icons.support_agent_rounded,
+                child: const AppIcon(
+                  HugeIcons.strokeRoundedCustomerSupport,
                   color: PosTheme.primary,
                   size: 18,
                 ),
@@ -91,19 +93,19 @@ class SupportContactCard extends StatelessWidget {
             runSpacing: 8,
             children: [
               _SupportActionChip(
-                icon: Icons.call_rounded,
+                icon: HugeIcons.strokeRoundedCall,
                 label: BrandConfig.supportPhone,
                 color: PosTheme.primary,
                 onTap: BrandConfig.callSupport,
               ),
               _SupportActionChip(
-                icon: Icons.mail_outline_rounded,
+                icon: HugeIcons.strokeRoundedMail01,
                 label: BrandConfig.supportEmail,
                 color: PosTheme.indigo,
                 onTap: BrandConfig.emailSupport,
               ),
               _SupportActionChip(
-                icon: Icons.language_rounded,
+                icon: HugeIcons.strokeRoundedGlobe02,
                 label: BrandConfig.websiteLabel,
                 color: PosTheme.ink,
                 onTap: BrandConfig.openWebsite,
@@ -155,7 +157,7 @@ class _SupportActionChip extends StatelessWidget {
     required this.onTap,
   });
 
-  final IconData icon;
+  final AppIconData icon;
   final String label;
   final Color color;
   final VoidCallback onTap;
@@ -175,7 +177,7 @@ class _SupportActionChip extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 14, color: color),
+            AppIcon(icon, size: 14, color: color),
             const SizedBox(width: 5),
             Flexible(
               child: Text(
